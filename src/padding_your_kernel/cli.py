@@ -8,6 +8,9 @@ from .model import analyze, presets
 
 
 def main():
+    # Windows pipes may default to a code page that cannot encode Chinese JSON.
+    if not sys.stdout.isatty() and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list", help="list the 44 supported CUDA stages")
