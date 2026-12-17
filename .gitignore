@@ -5,3 +5,13 @@ __pycache__/
 /build/
 /dist/
 /results/
+*.cubin
+*.ncu-rep
+/.pytest_cache/
+/dataset/
+/datasets/
+/PolyBench-GPU-1.0/
+/Rodinia-3.1/
+/polybenchGpu/
+/rodinia_3.1/
+*.ncu-rep.tmp

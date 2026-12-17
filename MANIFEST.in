@@ -1,2 +1,4 @@
-include CHANGELOG.md CONTRIBUTING.md
-recursive-include docs *.md
+include README.zh-CN.md CHANGELOG.md CONTRIBUTING.md
+include docs/tool.md
+recursive-include configs *.json
+recursive-include web *.py *.html *.css *.js *.svg

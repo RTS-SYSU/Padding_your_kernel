@@ -1,3 +1,2 @@
-"""Analytical CUDA row-padding recommendations."""
-
-__version__ = "0.3.2"
+"""Single-kernel matrix padding workbench."""
+__version__ = "0.5.0"

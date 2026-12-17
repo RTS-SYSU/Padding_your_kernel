@@ -1,0 +1,9 @@
+{
+  "preset": "GESUMMV",
+  "rows": 4096,
+  "width": 4096,
+  "grid": 16,
+  "block": 256,
+  "base": 0,
+  "max_pad": 64
+}

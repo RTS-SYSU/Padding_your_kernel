@@ -1,62 +1,88 @@
-# Padding Your Kernel
+<p align="center">
+  <img src="web/mark.svg" width="76" height="76" alt="Padding Your Kernel">
+</p>
+<h1 align="center">Padding Your Kernel</h1>
+<p align="center">
+  <a href="https://github.com/RTS-SYSU"><img alt="RTS SYSU" src="https://img.shields.io/badge/RTS-SYSU-006B54"></a>
+  <a href="https://www.python.org/downloads/"><img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-316998?logo=python&amp;logoColor=white"></a>
+  <a href="https://developer.nvidia.com/cuda-toolkit"><img alt="NVIDIA CUDA" src="https://img.shields.io/badge/NVIDIA-CUDA-557D12?logo=nvidia&amp;logoColor=white"></a>
+  <a href="docs/tool.md"><img alt="44 kernel stages" src="https://img.shields.io/badge/Kernel_stages-44-234C8C"></a>
+</p>
+<p align="center">
+  <a href="README.md">English</a> &nbsp; | &nbsp; <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-用访存约束为 CUDA 算子直接推导一个行尾补量。工作台包含 PolyBench/GPU 和 Rodinia 的 17 个算子预设，其中 MVT 提供两个尺寸。可以在本机测量指定预设。
+**Padding Your Kernel** recommends how many elements to add to each matrix row for a given CUDA kernel and launch. You can then compare the recommended layout with unpadded rows on your own GPU, inspect hardware counters and export the run as JSON.
 
-[模型与适用范围](docs/theory.md) · [参与开发](CONTRIBUTING.md) · [版本记录](CHANGELOG.md)
+## Quick start
 
-## 快速开始
+With Python 3.10 or newer, you can calculate padding **without a GPU, third-party packages or benchmark downloads**.
 
-解析功能需要 Python 3.10 或更新版本。在仓库根目录安装并启动。
-
-```text
-python -m pip install .
-padding-your-kernel serve
+```bash
+git clone https://github.com/RTS-SYSU/Padding_your_kernel.git
+cd Padding_your_kernel
+python web/serve.py
 ```
 
-打开 [本地工作台](http://127.0.0.1:8766/) 。选择算子预设，点击「分析布局」查看补量和行距。推导依据可通过 JSON 报告或命令行查看。
+Open [the local workbench](http://127.0.0.1:8765/). The interface is in Chinese. For a first example, choose **MVT**, keep the default 4096 × 4096 matrix, grid 16 and block 256, and click **计算补量**. The result is **64 elements per row**. A recommendation alone does not predict a speedup.
 
-## 运行真机实验
+| Control | What it does |
+| --- | --- |
+| **计算补量** | Calculates the padding. `0` keeps the original layout. `不适用` means the stage has no adjustable row stride. |
+| **启动真机实验** | Checks results on the GPU and compares timings when the layouts differ. The report covers memory requests, cache reuse, execution stalls and DRAM traffic. |
+| **下载实验记录** | Saves the configuration, output checks, measurements and counters. The server retains the last eight jobs in memory until exit. |
 
-在 Windows 上使用带 CUDA 驱动的 NVIDIA GPU、CUDA 12 Toolkit（用于 NVRTC 编译）、NumPy 和现行的 Experiment 23 研究项目。两个项目位于同一父目录时，工作台会自动找到 `Analytical GPU Padding Benefit Model`。也可在启动时指定目录。
+## Run on your GPU
+
+**Download the benchmark suite you need.** Benchmark source files and input data are excluded from this repository and the Python package. Open the linked revision, choose **Code → Download ZIP**, then extract and rename its top-level folder as shown below.
+
+| Download | Stages | Folder under `dataset/` |
+| --- | ---: | --- |
+| [PolyBench/GPU 1.0](https://github.com/sgrauerg/polybenchGpu/tree/5584aaa7d0be810ff5eb0b61c49fb64ecc81ba4c) | 21, including MVT and GEMM | `PolyBench-GPU-1.0` |
+| [Rodinia 3.1](https://github.com/HPC-FAIR/rodinia_3.1/tree/366b283456506ef2fe2c2b7dc5e83e941ffc5524) | 23, including hotspot and pathfinder | `Rodinia-3.1` |
+
+Place `dataset/` in the repository root or alongside the checkout. For another location, set `$env:PYK_DATASET_DIR = 'D:\dataset'` in PowerShell before starting the server. Keep both CUDA subtrees of PolyBench/GPU. ATAX and MVT use the nested one.
+
+```text
+dataset/
+├── PolyBench-GPU-1.0/
+│   ├── CUDA/
+│   └── polybenchCodesCudaOpenClHMPPOpenAcc/CUDA/
+└── Rodinia-3.1/
+    ├── cuda/
+    └── data/myocyte/
+```
+
+Check a single stage or both suites from the repository root. Neither command starts CUDA.
 
 ```powershell
-padding-your-kernel serve --research-dir "C:\SYSU\papers\Analytical GPU Padding Benefit Model"
+python web/serve.py --check-data MVT
+python web/serve.py --check-data
 ```
 
-在「算子预设」中选定算子和尺寸，点击「运行真机实验」。工作台先核对研究项目冻结的算子与补量，再调用已有的 CUDA 实现。一次运行一个配置。目标布局与 `p=0` 做预热配对，理论值为零时只计基线。新结果标注本机设备、CUDA 事件耗时、配对加速比、正确性和各进程的结果。运行日志和原始数据写入 `results/live/`，可用 `--results-dir` 改位置。
+| Feature | Requirements |
+| --- | --- |
+| GPU timing | Windows x64, an NVIDIA GPU and driver, CUDA Toolkit with NVRTC, `CUDA_PATH` pointing to the toolkit root, and `python -m pip install "numpy>=1.23"` in the server environment |
+| Hardware counters | Nsight Compute CLI and permission to read GPU performance counters. If collection fails, valid timings remain available. |
 
-配对加速比按实验中的轮次与进程计算，旁边的两列时间各自取中位数。三个独立进程的配对结果都大于 1 时标记为通过。
+The workbench measures **one selected kernel stage** per program. `加速` means faster, `减速` means slower, and `未定` means the paired timings are inconclusive or only one layout was run.
 
-## 命令行
+## Command line
 
-```text
-padding-your-kernel presets
-padding-your-kernel preset syrk
+```powershell
+python -m pip install ".[gpu]"
+padding-your-kernel list
+padding-your-kernel analyze --config configs/mvt.json
+padding-your-kernel check-data MVT
+padding-your-kernel run MVT --rows 3584 --width 3520 --grid 7 --block 512
 ```
 
-SYRK 预设给出 `p=8`。也可用 `python -m padding_your_kernel` 调用相同命令。工作台监听本机回环地址，可用 `serve --port 8770` 改端口。
+For static analysis only, install with `python -m pip install .`. To restart on another port, use `python web/serve.py --port 0` and open the address printed in the terminal.
 
-## 如何读报告
+## Supported configurations
 
-| 字段 | 含义 |
-|---|---|
-| `p` | 每行增加的元素数。零表示紧凑布局。 |
-| `layouts` | 各操作数的逻辑宽、物理行距与额外字节。 |
-| `rule`、`reason` | 采用的访存约束及选择依据。 |
-| `scope`、`assumptions` | 推导所覆盖的阶段、访问顺序和理想缓存条件。 |
-| `status` | 建议填充、保留紧凑布局，或输入不在当前模型覆盖范围。 |
+The workbench provides **180 launch presets**. ATAX, BICG, GEMVER, GESUMMV and MVT also accept custom matrix dimensions. See the [stage and API reference](docs/tool.md) for per-kernel limits.
 
-预设对应已声明的源码访问模式和固定尺寸。报告中的补量是模型推导结果。实际缺失数与加速比需在目标 GPU 上分别验证。
+[Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Third-party notices](src/padding_your_kernel/THIRD_PARTY_NOTICES.txt)
 
-## 仓库结构
-
-| 目录 | 内容 |
-|---|---|
-| `src/padding_your_kernel/` | 同一分析核心、CLI、本地 API 和 Web 工作台。 |
-| `tests/` | 公式、预设和 HTTP 接口的无 GPU 检查。 |
-| `docs/` | 公式推导和各预设的适用范围。 |
-
-```text
-python -m pip install -e .
-python -B -m unittest discover -s tests -v
-```
+The upstream BFS example is restricted to educational use and may not be sold.

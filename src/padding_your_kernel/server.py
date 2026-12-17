@@ -1,170 +1,145 @@
-"""A loopback-only Web interface for the same functions exposed by the CLI."""
-
-from functools import partial
-from http import HTTPStatus
+"""Loopback-only workbench for the bundled single-kernel cases."""
+import errno
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from importlib.resources import files
 import json
 from pathlib import Path
+import re
+import socket
+import sys
+from threading import Lock
 from urllib.parse import urlsplit
 
-from .live import BusyError, LiveJobs
-from .presets import analyze_preset, list_presets
+from .live import BusyError, Jobs
+from .model import analyze, presets, VERSION
+
+PACKAGE = Path(__file__).resolve().parent
+WEB = PACKAGE / "web"
+if not WEB.is_dir():
+    WEB = PACKAGE.parents[1] / "web"
+ASSETS = {"app.js":"text/javascript; charset=utf-8", "style.css":"text/css; charset=utf-8",
+          "experiment.css":"text/css; charset=utf-8", "mark.svg":"image/svg+xml"}
 
 
-ASSETS = {
-    "/": ("index.html", "text/html"),
-    "/index.html": ("index.html", "text/html"),
-    "/style.css": ("style.css", "text/css"),
-    "/app.js": ("app.js", "text/javascript"),
-}
-BODY_LIMIT = 4096
-RESEARCH_NAME = "Analytical GPU Padding Benefit Model"
-RUNNER_PATH = Path("experiment_23_suite_single_pad/run_experiment.py")
+def exact_json(value):
+    def encode(x):
+        if type(x) is int and abs(x) > 2**53 - 1:
+            return str(x)
+        if isinstance(x, dict):
+            return {k:encode(v) for k,v in x.items()}
+        if isinstance(x, (tuple,list)):
+            return [encode(v) for v in x]
+        return x
+    return json.dumps(encode(value), ensure_ascii=False, allow_nan=False).replace("<","\\u003c")
 
 
-class RequestError(ValueError):
-    def __init__(self, message, status):
-        super().__init__(message)
-        self.status = status
+def render_page():
+    boot = dict(presets=presets(), version=VERSION)
+    return (WEB/"index.html").read_text(encoding="utf8").replace("<!-- bootstrap -->",exact_json(boot))
 
 
-def analyze_request(body):
-    if not isinstance(body, dict):
-        raise ValueError("分析参数必须是 JSON 对象。")
-    if set(body) != {"mode", "preset"} or body["mode"] != "preset" or not isinstance(body["preset"], str):
-        raise ValueError("请选择一个算子预设。")
-    return analyze_preset(body["preset"]).to_dict()
+class Server(ThreadingHTTPServer):
+    # Each instance owns a different Python interpreter and in-memory job queue.
+    allow_reuse_port = False
+
+    def server_bind(self):
+        if sys.platform == "win32":
+            # SO_REUSEADDR on Windows permits two live listeners on the same port.
+            self.allow_reuse_address = False
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+    def __init__(self, port=8765, jobs=None):
+        super().__init__(("127.0.0.1", port), Handler)
+        self.jobs = jobs or Jobs()
+        self.analysis_lock = Lock()
+
+    def server_close(self):
+        super().server_close()
+        if hasattr(self, "jobs"):
+            self.jobs.close()
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "PaddingYourKernel"
-
-    def __init__(self, *args, jobs=None, **kwargs):
-        self.jobs = jobs
-        super().__init__(*args, **kwargs)
-
-    def setup(self):
-        super().setup()
-        self.connection.settimeout(5)
-
-    def local_request(self):
-        port = self.server.server_port
-        authorities = {f"localhost:{port}", f"127.0.0.1:{port}"}
-        if port == 80:
-            authorities.update(("localhost", "127.0.0.1"))
-        if self.headers.get("Host", "").lower() not in authorities:
-            self.respond_json({"error": "请从本机工作台访问。"}, HTTPStatus.FORBIDDEN)
-            return False
-        origin = self.headers.get("Origin")
-        if origin is not None and origin not in {f"http://{host}" for host in authorities}:
-            self.respond_json({"error": "请从本机工作台发起分析。"}, HTTPStatus.FORBIDDEN)
-            return False
-        return True
-
-    def respond(self, body, content_type, status=HTTPStatus.OK):
+    def send_content(self, data, media_type, status=200):
         self.send_response(status)
-        self.send_header("Content-Type", f"{content_type}; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Type",media_type)
+        self.send_header("Content-Length",str(len(data)))
+        self.send_header("Cache-Control","no-store")
+        self.send_header("X-Content-Type-Options","nosniff")
         self.send_header("Content-Security-Policy",
-                         "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; "
-                         "style-src 'self' 'unsafe-inline'")
+                         "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
         self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(body)
+        self.wfile.write(data)
 
-    def respond_json(self, data, status=HTTPStatus.OK):
-        self.respond(json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json", status)
+    def send_json(self, body, status=200):
+        self.send_content(exact_json(body).encode(), "application/json; charset=utf-8", status)
+
+    def local(self):
+        host = self.headers.get("Host", "").lower()
+        port = self.server.server_port
+        allowed = {f"{domain}:{port}" for domain in ("127.0.0.1","localhost")}
+        if port == 80:
+            allowed.update(("127.0.0.1","localhost"))
+        origin = self.headers.get("Origin")
+        return host in allowed and (origin is None or origin.lower() == "http://"+host)
 
     def do_GET(self):
-        if not self.local_request():
-            return
+        if not self.local():
+            return self.send_json({"error":"仅允许本地同源访问。"},403)
         path = urlsplit(self.path).path
+        if path in ("/", "/index.html"):
+            return self.send_content(render_page().encode(), "text/html; charset=utf-8")
+        if path[1:] in ASSETS:
+            return self.send_content((WEB/path[1:]).read_bytes(), ASSETS[path[1:]])
         if path == "/api/presets":
-            self.respond_json({"presets": [item.to_dict() for item in list_presets()]})
-        elif path == "/api/live":
-            availability = (self.jobs.capabilities() if self.jobs
-                            else {"available": False, "reason": "现场运行未配置。", "active": None})
-            self.respond_json(availability)
-        elif path.startswith("/api/live/"):
-            job = self.jobs.get(path.removeprefix("/api/live/")) if self.jobs else None
-            if job is None:
-                self.respond_json({"error": "找不到该运行记录。"}, HTTPStatus.NOT_FOUND)
-            else:
-                self.respond_json(job)
-        elif path in ASSETS:
-            filename, content_type = ASSETS[path]
-            resource = files("padding_your_kernel.web").joinpath(filename)
-            self.respond(resource.read_bytes(), content_type)
-        else:
-            self.respond_json({"error": "页面不存在。"}, HTTPStatus.NOT_FOUND)
-
-    def do_HEAD(self):
-        self.do_GET()
-
-    def request_json(self):
-        if self.headers.get_content_type() != "application/json":
-            raise RequestError("请求需使用 JSON。", HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
-        length = int(self.headers.get("Content-Length", "0"))
-        if length > BODY_LIMIT:
-            raise RequestError("分析参数过长。", HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
-        if length <= 0:
-            raise ValueError("请求缺少分析参数。")
-        payload = self.rfile.read(length)
-        if len(payload) != length:
-            raise ValueError("分析请求不完整。")
-        return json.loads(payload)
-
-    def start_measurement(self, body):
-        if not isinstance(body, dict) or set(body) != {"preset"} or not isinstance(body["preset"], str):
-            raise ValueError("请选择一个算子预设以运行真机实验。")
-        if self.jobs is None:
-            raise RequestError("现场运行未配置。", HTTPStatus.SERVICE_UNAVAILABLE)
-        try:
-            return self.jobs.start(body["preset"])
-        except BusyError as error:
-            raise RequestError(str(error), HTTPStatus.CONFLICT) from error
-        except RuntimeError as error:
-            raise RequestError(str(error), HTTPStatus.SERVICE_UNAVAILABLE) from error
+            return self.send_json(dict(presets=presets(), version=VERSION))
+        if re.fullmatch(r"/api/jobs/[a-f0-9]{24}", path):
+            job = self.server.jobs.get(path.rsplit("/",1)[1])
+            if job:
+                return self.send_json(job)
+        self.send_json({"error":"找不到页面或任务，可能已过期。"},404)
 
     def do_POST(self):
-        if not self.local_request():
-            return
-        path = urlsplit(self.path).path
-        if path not in ("/api/analyze", "/api/live"):
-            self.respond_json({"error": "接口不存在。"}, HTTPStatus.NOT_FOUND)
-            return
+        if not self.local():
+            return self.send_json({"error":"仅允许本地同源访问。"},403)
+        if self.path not in ("/api/analyze","/api/run"):
+            return self.send_json({"error":"未知接口。"},404)
+        if self.headers.get_content_type() != "application/json":
+            return self.send_json({"error":"需要 JSON 参数。"},415)
         try:
-            body = self.request_json()
-            report = self.start_measurement(body) if path == "/api/live" else analyze_request(body)
-        except RequestError as error:
-            self.respond_json({"error": str(error)}, error.status)
-        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
-            self.respond_json({"error": "分析参数格式无效。"}, HTTPStatus.BAD_REQUEST)
-        except TimeoutError:
-            self.respond_json({"error": "分析请求已超时。"}, HTTPStatus.REQUEST_TIMEOUT)
-        except (KeyError, ValueError) as error:
-            self.respond_json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
-        else:
-            status = HTTPStatus.ACCEPTED if path == "/api/live" else HTTPStatus.OK
-            self.respond_json(report, status)
+            length = int(self.headers.get("Content-Length","0"))
+            if not 0 < length <= 8192:
+                raise ValueError("请求大小超出范围。")
+            values = json.loads(self.rfile.read(length))
+            if self.path == "/api/run":
+                return self.send_json(self.server.jobs.start(values),202)
+            with self.server.analysis_lock:
+                report = analyze(values)
+            self.send_json(report)
+        except (ValueError, TypeError, RecursionError) as exc:
+            self.send_json({"error":str(exc)},400)
+        except BusyError as exc:
+            self.send_json({"error":str(exc)},409)
+        except (ConnectionAbortedError,ConnectionResetError,BrokenPipeError):
+            pass
+        except Exception as exc:
+            self.send_json({"error":"计算失败。"+(str(exc) or type(exc).__name__)},500)
 
 
-def detect_research_dir():
-    here = Path.cwd()
-    return next((root for root in (here, here.parent / RESEARCH_NAME)
-                 if (root / RUNNER_PATH).is_file()), None)
-
-
-def serve(port, *, research_dir=None, results_dir=Path("results/live")):
-    root = research_dir.resolve() if research_dir else detect_research_dir()
-    jobs = LiveJobs(root, results_dir.resolve())
-    handler = partial(Handler, jobs=jobs)
-    with ThreadingHTTPServer(("127.0.0.1", port), handler) as httpd:
-        print(f"http://127.0.0.1:{httpd.server_port}/", flush=True)
+def serve(port=8765):
+    try:
+        server = Server(port)
+    except OSError as exc:
+        if exc.errno != errno.EADDRINUSE and getattr(exc, "winerror", None) not in (10013, 10048):
+            raise
+        raise SystemExit(
+            f"无法绑定 127.0.0.1:{port}，端口已占用或受限。"
+            "请先关闭旧工作台，或用 --port 0 自动选择空闲端口。"
+        ) from exc
+    with server:
+        print(f"http://127.0.0.1:{server.server_port}/", flush=True)
+        print(f"Python: {sys.executable}", flush=True)
         try:
-            httpd.serve_forever()
+            server.serve_forever()
         except KeyboardInterrupt:
             pass

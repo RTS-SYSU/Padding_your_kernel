@@ -1,0 +1,2599 @@
+{
+  "2DCONV": {
+    "args": [
+      4096,
+      4096,
+      "A",
+      "B"
+    ],
+    "block": [
+      32,
+      8
+    ],
+    "buffers": {
+      "A": [
+        4096,
+        4096
+      ],
+      "B": 16777216
+    },
+    "domain": [
+      1,
+      4095,
+      1,
+      4095
+    ],
+    "dtype": "f4",
+    "grid": [
+      128,
+      512
+    ],
+    "has_reference": true,
+    "kernel": "convolution2D_kernel",
+    "name": "2DCONV",
+    "note": "",
+    "ops": [
+      [
+        1,
+        [
+          "ld",
+          "y",
+          "x",
+          -1,
+          -1
+        ],
+        [
+          "ld",
+          "y",
+          "x",
+          -1,
+          0
+        ],
+        [
+          "ld",
+          "y",
+          "x",
+          -1,
+          1
+        ],
+        [
+          "ld",
+          "y",
+          "x",
+          0,
+          -1
+        ],
+        [
+          "ld",
+          "y",
+          "x",
+          0,
+          0
+        ],
+        [
+          "ld",
+          "y",
+          "x",
+          0,
+          1
+        ],
+        [
+          "ld",
+          "y",
+          "x",
+          1,
+          -1
+        ],
+        [
+          "ld",
+          "y",
+          "x",
+          1,
+          0
+        ],
+        [
+          "ld",
+          "y",
+          "x",
+          1,
+          1
+        ]
+      ]
+    ],
+    "outputs": [
+      "B"
+    ],
+    "sha256": "cef6d23d7c1d931e5427175dcf4c02a2d5e81ca2747b133222ad962d63b390d8",
+    "shape": [
+      4096,
+      4096
+    ],
+    "source": "PolyBench-GPU-1.0/CUDA/2DCONV/2DConvolution.cu",
+    "target": "A",
+    "tree": "P"
+  },
+  "2MM": {
+    "args": [
+      1024,
+      1024,
+      1024,
+      1024,
+      32412.0,
+      2123.0,
+      "tmp",
+      "A",
+      "B"
+    ],
+    "block": [
+      32,
+      8
+    ],
+    "buffers": {
+      "A": 1048576,
+      "B": [
+        1024,
+        1024
+      ],
+      "tmp": 1048576
+    },
+    "domain": [
+      0,
+      1024,
+      0,
+      1024
+    ],
+    "dtype": "f4",
+    "grid": [
+      32,
+      128
+    ],
+    "has_reference": true,
+    "kernel": "mm2_kernel1",
+    "name": "2MM",
+    "note": "",
+    "ops": [
+      [
+        1024,
+        [
+          "ld",
+          "t",
+          "x"
+        ]
+      ]
+    ],
+    "outputs": [
+      "tmp"
+    ],
+    "sha256": "dec4988b28f94c75dfdc3b3048e1dc01511fb8cfcdc0314552451002be9d4a0f",
+    "shape": [
+      1024,
+      1024
+    ],
+    "source": "PolyBench-GPU-1.0/CUDA/2MM/2mm.cu",
+    "target": "B",
+    "tree": "P"
+  },
+  "3DCONV": {
+    "args": [
+      256,
+      256,
+      256,
+      "A",
+      "B",
+      1
+    ],
+    "block": [
+      32,
+      8
+    ],
+    "buffers": {
+      "A": 16777216,
+      "B": [
+        65536,
+        256
+      ]
+    },
+    "domain": [
+      1,
+      255,
+      1,
+      255
+    ],
+    "dtype": "f4",
+    "grid": [
+      8,
+      32
+    ],
+    "has_reference": true,
+    "kernel": "convolution3D_kernel",
+    "name": "3DCONV",
+    "note": "首个内部切片 i=1",
+    "ops": [
+      [
+        1,
+        [
+          "st",
+          "y",
+          "x",
+          256,
+          0
+        ]
+      ]
+    ],
+    "outputs": [
+      "B"
+    ],
+    "sha256": "89a4a078179cca14a2294dd60f9cb073cce9248007c9be197e6c9f0ef3068b25",
+    "shape": [
+      65536,
+      256
+    ],
+    "source": "PolyBench-GPU-1.0/CUDA/3DCONV/3DConvolution.cu",
+    "target": "B",
+    "tree": "P"
+  },
+  "3MM": {
+    "args": [
+      512,
+      512,
+      512,
+      512,
+      512,
+      "A",
+      "B",
+      "E"
+    ],
+    "block": [
+      32,
+      8
+    ],
+    "buffers": {
+      "A": 262144,
+      "B": [
+        512,
+        512
+      ],
+      "E": 262144
+    },
+    "domain": [
+      0,
+      512,
+      0,
+      512
+    ],
+    "dtype": "f4",
+    "grid": [
+      16,
+      64
+    ],
+    "has_reference": true,
+    "kernel": "mm3_kernel1",
+    "name": "3MM",
+    "note": "",
+    "ops": [
+      [
+        512,
+        [
+          "ld",
+          "t",
+          "x"
+        ]
+      ]
+    ],
+    "outputs": [
+      "E"
+    ],
+    "sha256": "52db8f0bb854d5fcfca0c3368aa6fcfd466f5793b2519d22943086576f83a313",
+    "shape": [
+      512,
+      512
+    ],
+    "source": "PolyBench-GPU-1.0/CUDA/3MM/3mm.cu",
+    "target": "B",
+    "tree": "P"
+  },
+  "ADI": {
+    "args": [
+      1024,
+      "A",
+      "B",
+      "X"
+    ],
+    "block": [
+      256,
+      1
+    ],
+    "buffers": {
+      "A": [
+        1024,
+        1024
+      ],
+      "B": 1048576,
+      "X": 1048576
+    },
+    "domain": [
+      0,
+      1024,
+      0,
+      1
+    ],
+    "dtype": "f4",
+    "grid": [
+      4,
+      1
+    ],
+    "has_reference": true,
+    "kernel": "adi_kernel1",
+    "name": "ADI",
+    "note": "A 在源码中有三处读取，按参考镜像每列计两条",
+    "ops": [
+      [
+        1023,
+        [
+          "ld",
+          "x",
+          "t",
+          0,
+          1
+        ],
+        [
+          "ld",
+          "x",
+          "t",
+          0,
+          1
+        ],
+        [
+          "ld",
+          "x",
+          "t",
+          0,
+          1
+        ]
+      ]
+    ],
+    "outputs": [
+      "B",
+      "X"
+    ],
+    "sha256": "6245090906b126a4e750f4b525202701fc9fd601a2418c801f8553ce75653ae4",
+    "shape": [
+      1024,
+      1024
+    ],
+    "source": "PolyBench-GPU-1.0/CUDA/ADI/adi.cu",
+    "target": "A",
+    "tree": "P"
+  },
+  "ATAX": {
+    "args": [
+      "A",
+      "vx",
+      "vt"
+    ],
+    "block": [
+      256,
+      1
+    ],
+    "buffers": {
+      "A": [
+        4096,
+        4096
+      ],
+      "vt": 4096,
+      "vx": 4096
+    },
+    "domain": [
+      0,
+      4096,
+      0,
+      1
+    ],
+    "dtype": "f4",
+    "grid": [
+      16,
+      1
+    ],
+    "has_reference": true,
+    "kernel": "atax_kernel1",
+    "name": "ATAX",
+    "note": "",
+    "ops": [
+      [
+        4096,
+        [
+          "ld",
+          "x",
+          "t"
+        ]
+      ]
+    ],
+    "outputs": [
+      "vt"
+    ],
+    "sha256": "bca826a6e4fbdad67b11400ef2193210f43d8181441a0b9883e19445db049cfb",
+    "shape": [
+      4096,
+      4096
+    ],
+    "source": "PolyBench-GPU-1.0/polybenchCodesCudaOpenClHMPPOpenAcc/CUDA/ATAX/atax.cu",
+    "target": "A",
+    "tree": "N"
+  },
+  "BICG": {
+    "args": [
+      4096,
+      4096,
+      "A",
+      "vp",
+      "vq"
+    ],
+    "block": [
+      256,
+      1
+    ],
+    "buffers": {
+      "A": [
+        4096,
+        4096
+      ],
+      "vp": 4096,
+      "vq": 4096
+    },
+    "domain": [
+      0,
+      4096,
+      0,
+      1
+    ],
+    "dtype": "f4",
+    "grid": [
+      16,
+      1
+    ],
+    "has_reference": true,
+    "kernel": "bicg_kernel2",
+    "name": "BICG",
+    "note": "",
+    "ops": [
+      [
+        4096,
+        [
+          "ld",
+          "x",
+          "t"
+        ]
+      ]
+    ],
+    "outputs": [
+      "vq"
+    ],
+    "sha256": "e6a480c75f939958edd2633d7dc1be0a14d9890c6adb7b916b0db5e2c75965bd",
+    "shape": [
+      4096,
+      4096
+    ],
+    "source": "PolyBench-GPU-1.0/CUDA/BICG/bicg.cu",
+    "target": "A",
+    "tree": "P"
+  },
+  "CORR": {
+    "args": [
+      2048,
+      2048,
+      "vmean",
+      "data"
+    ],
+    "block": [
+      256,
+      1
+    ],
+    "buffers": {
+      "data": [
+        2048,
+        2048
+      ],
+      "vmean": 2048
+    },
+    "domain": [
+      0,
+      2048,
+      0,
+      1
+    ],
+    "dtype": "f4",
+    "grid": [
+      8,
+      1
+    ],
+    "has_reference": true,
+    "kernel": "mean_kernel",
+    "name": "CORR",
+    "note": "",
+    "ops": [
+      [
+        2048,
+        [
+          "ld",
+          "t",
+          "x"
+        ]
+      ]
+    ],
+    "outputs": [
+      "vmean"
+    ],
+    "sha256": "6e027ff963ebd24de31757cc9a407d422282bfd9e24c49c9087e7306fdacbe9e",
+    "shape": [
+      2048,
+      2048
+    ],
+    "source": "PolyBench-GPU-1.0/CUDA/CORR/correlation.cu",
+    "target": "data",
+    "tree": "P"
+  },
+  "COVAR": {
+    "args": [
+      2048,
+      2048,
+      "vmean",
+      "data"
+    ],
+    "block": [
+      256,
+      1
+    ],
+    "buffers": {
+      "data": [
+        2048,
+        2048
+      ],
+      "vmean": 2048
+    },
+    "domain": [
+      0,
+      2048,
+      0,
+      1
+    ],
+    "dtype": "f4",
+    "grid": [
+      8,
+      1
+    ],
+    "has_reference": true,
+    "kernel": "mean_kernel",
+    "name": "COVAR",
+    "note": "",
+    "ops": [
+      [
+        2048,
+        [
+          "ld",
+          "t",
+          "x"
+        ]
+      ]
+    ],
+    "outputs": [
+      "vmean"
+    ],
+    "sha256": "236cc00fb1f8a13246314682eb371973fd9363bc3ca911f22aef42726d585c64",
+    "shape": [
+      2048,
+      2048
+    ],
+    "source": "PolyBench-GPU-1.0/CUDA/COVAR/covariance.cu",
+    "target": "data",
+    "tree": "P"
+  },
+  "DOITGEN": {
+    "args": [
+      "sum",
+      "A",
+      "C4",
+      0
+    ],
+    "block": [
+      32,
+      8
+    ],
+    "buffers": {
+      "A": 2097152,
+      "C4": [
+        128,
+        128
+      ],
+      "sum": 2097152
+    },
+    "domain": [
+      0,
+      128,
+      0,
+      128
+    ],
+    "dtype": "f4",
+    "grid": [
+      4,
+      16
+    ],
+    "has_reference": true,
+    "kernel": "doitgen_kernel1",
+    "name": "DOITGEN",
+    "note": "r=0",
+    "ops": [
+      [
+        128,
+        [
+          "ld",
+          "t",
+          "x"
+        ]
+      ]
+    ],
+    "outputs": [
+      "sum"
+    ],
+    "sha256": "ddd0b526691b6ad5f0afc495dccf2e8e97e12ee2e30ad84771836a95519df3a2",
+    "shape": [
+      128,
+      128
+    ],
+    "source": "PolyBench-GPU-1.0/CUDA/DOITGEN/doitgen.cu",
+    "target": "C4",
+    "tree": "P"
+  },
+  "FDTD-2D": {
+    "args": [
+      2048,
+      2048,
+      "ex",
+      "ey",
+      "hz",
+      0
+    ],
+    "block": [
+      32,
+      8
+    ],
+    "buffers": {
+      "ex": 4194304,
+      "ey": 4194304,
+      "hz": [
+        2048,
+        2048
+      ]
+    },
+    "domain": [
+      1,
+      2048,
+      0,
+      2048
+    ],
+    "dtype": "f4",
+    "grid": [
+      64,
+      256
+    ],
+    "has_reference": true,
+    "kernel": "fdtd_step2_kernel",
+    "name": "FDTD-2D",
+    "note": "",
+    "ops": [
+      [
+        1,
+        [
+          "ld",
+          "y",
+          "x"
+        ],
+        [
+          "ld",
+          "y",
+          "x",
+          0,
+          -1
+        ]
+      ]
+    ],
+    "outputs": [
+      "ex"
+    ],
+    "sha256": "aa73d1266fdd173be5e2531c7ff2e8271e8d64ca9ce5409dd5b161924f05ddba",
+    "shape": [
+      2048,
+      2048
+    ],
+    "source": "PolyBench-GPU-1.0/CUDA/FDTD-2D/fdtd2d.cu",
+    "target": "hz",
+    "tree": "P"
+  },
+  "GEMM": {
+    "args": [
+      512,
+      512,
+      512,
+      32412.0,
+      2123.0,
+      "a",
+      "b",
+      "c"
+    ],
+    "block": [
+      32,
+      8
+    ],
+    "buffers": {
+      "a": 262144,
+      "b": [
+        512,
+        512
+      ],
+      "c": 262144
+    },
+    "domain": [
+      0,
+      512,
+      0,
+      512
+    ],
+    "dtype": "f4",
+    "grid": [
+      16,
+      64
+    ],
+    "has_reference": true,
+    "kernel": "gemm_kernel",
+    "name": "GEMM",
+    "note": "",
+    "ops": [
+      [
+        512,
+        [
+          "ld",
+          "t",
+          "x"
+        ]
+      ]
+    ],
+    "outputs": [
+      "c"
+    ],
+    "sha256": "8d458e662aeff25003c5efad74e22ef4414d6655c098aa28a7e8c5bf61e82880",
+    "shape": [
+      512,
+      512
+    ],
+    "source": "PolyBench-GPU-1.0/CUDA/GEMM/gemm.cu",
+    "target": "b",
+    "tree": "P"
+  },
+  "GEMVER": {
+    "args": [
+      4096,
+      43532.0,
+      12313.0,
+      "a",
+      "vx",
+      "vw"
+    ],
+    "block": [
+      256,
+      1
+    ],
+    "buffers": {
+      "a": [
+        4096,
+        4096
+      ],
+      "vw": 4096,
+      "vx": 4096
+    },
+    "domain": [
+      0,
+      4096,
+      0,
+      1
+    ],
+    "dtype": "f4",
+    "grid": [
+      16,
+      1
+    ],
+    "has_reference": true,
+    "kernel": "gemver_kernel3",
+    "name": "GEMVER",
+    "note": "",
+    "ops": [
+      [
+        4096,
+        [
+          "ld",
+          "x",
+          "t"
+        ]
+      ]
+    ],
+    "outputs": [
+      "vw"
+    ],
+    "sha256": "c53e178dd285504f9dd29479460f85f25fa8fcd2e40a8429bf9f5e16e14de704",
+    "shape": [
+      4096,
+      4096
+    ],
+    "source": "PolyBench-GPU-1.0/CUDA/GEMVER/gemver.cu",
+    "target": "a",
+    "tree": "P"
+  },
+  "GESUMMV": {
+    "args": [
+      4096,
+      43532.0,
+      12313.0,
+      "A",
+      "B",
+      "vt",
+      "vx",
+      "vy"
+    ],
+    "block": [
+      256,
+      1
+    ],
+    "buffers": {
+      "A": [
+        4096,
+        4096
+      ],
+      "B": 16777216,
+      "vt": 4096,
+      "vx": 4096,
+      "vy": 4096
+    },
+    "domain": [
+      0,
+      4096,
+      0,
+      1
+    ],
+    "dtype": "f4",
+    "grid": [
+      16,
+      1
+    ],
+    "has_reference": true,
+    "kernel": "gesummv_kernel",
+    "name": "GESUMMV",
+    "note": "",
+    "ops": [
+      [
+        4096,
+        [
+          "ld",
+          "x",
+          "t"
+        ]
+      ]
+    ],
+    "outputs": [
+      "vt",
+      "vy"
+    ],
+    "sha256": "717c2bc6161a1d9b478282dabe994e0184821ee100996a898aba688302f384a4",
+    "shape": [
+      4096,
+      4096
+    ],
+    "source": "PolyBench-GPU-1.0/CUDA/GESUMMV/gesummv.cu",
+    "target": "A",
+    "tree": "P"
+  },
+  "GRAMSCHM": {
+    "args": [
+      2048,
+      2048,
+      "a",
+      "r",
+      "q",
+      0
+    ],
+    "block": [
+      256,
+      1
+    ],
+    "buffers": {
+      "a": [
+        2048,
+        2048
+      ],
+      "q": 4194304,
+      "r": 4194304
+    },
+    "domain": [
+      0,
+      2048,
+      0,
+      1
+    ],
+    "dtype": "f4",
+    "grid": [
+      8,
+      1
+    ],
+    "has_reference": true,
+    "kernel": "gramschmidt_kernel2",
+    "name": "GRAMSCHM",
+    "note": "k=0",
+    "ops": [
+      [
+        1,
+        [
+          "ld",
+          "x",
+          0
+        ]
+      ]
+    ],
+    "outputs": [
+      "q"
+    ],
+    "sha256": "30f9138e7433dee3a9ce1324ca5d53ec84932b3b9ae49fb26ba2676114a26b89",
+    "shape": [
+      2048,
+      2048
+    ],
+    "source": "PolyBench-GPU-1.0/CUDA/GRAMSCHM/gramschmidt.cu",
+    "target": "a",
+    "tree": "P"
+  },
+  "JACOBI1D": {
+    "block": [
+      256,
+      1
+    ],
+    "domain": null,
+    "dtype": null,
+    "grid": [
+      16,
+      1
+    ],
+    "has_reference": false,
+    "kernel": "runJacobiCUDA_kernel1",
+    "name": "JACOBI1D",
+    "note": "一维邻域无矩阵行距",
+    "ops": null,
+    "sha256": "3099a6f38105b56321416840e2f399c80de549b2d6c9fb492e8890c7ae0772ff",
+    "shape": null,
+    "source": "PolyBench-GPU-1.0/CUDA/JACOBI1D/jacobi1D.cu",
+    "target": null,
+    "tree": "P"
+  },
+  "JACOBI2D": {
+    "args": [
+      1000,
+      "A",
+      "B"
+    ],
+    "block": [
+      32,
+      8
+    ],
+    "buffers": {
+      "A": [
+        1000,
+        1000
+      ],
+      "B": 1000000
+    },
+    "domain": [
+      1,
+      999,
+      1,
+      999
+    ],
+    "dtype": "f4",
+    "grid": [
+      32,
+      125
+    ],
+    "has_reference": true,
+    "kernel": "runJacobiCUDA_kernel1",
+    "name": "JACOBI2D",
+    "note": "",
+    "ops": [
+      [
+        1,
+        [
+          "ld",
+          "y",
+          "x"
+        ],
+        [
+          "ld",
+          "y",
+          "x",
+          0,
+          -1
+        ],
+        [
+          "ld",
+          "y",
+          "x",
+          0,
+          1
+        ],
+        [
+          "ld",
+          "y",
+          "x",
+          -1,
+          0
+        ],
+        [
+          "ld",
+          "y",
+          "x",
+          1,
+          0
+        ]
+      ]
+    ],
+    "outputs": [
+      "B"
+    ],
+    "sha256": "a3efe84dc88236ebb47d2dd37c145bf69486486f37e6fe085d46162bd8b33a2f",
+    "shape": [
+      1000,
+      1000
+    ],
+    "source": "PolyBench-GPU-1.0/CUDA/JACOBI2D/jacobi2D.cu",
+    "target": "A",
+    "tree": "P"
+  },
+  "LU": {
+    "args": [
+      2048,
+      "A",
+      1
+    ],
+    "block": [
+      256,
+      1
+    ],
+    "buffers": {
+      "A": [
+        2048,
+        2048
+      ]
+    },
+    "domain": [
+      2,
+      2048,
+      0,
+      1
+    ],
+    "dtype": "f4",
+    "grid": [
+      8,
+      1
+    ],
+    "has_reference": true,
+    "kernel": "lu_kernel1",
+    "name": "LU",
+    "note": "k=1，单主元行",
+    "ops": [
+      [
+        1,
+        [
+          "ld",
+          1,
+          "x"
+        ],
+        [
+          "ld",
+          1,
+          1
+        ],
+        [
+          "st",
+          1,
+          "x"
+        ]
+      ]
+    ],
+    "outputs": [
+      "A"
+    ],
+    "sha256": "debf8fab100af78d3cee0cfd2366629c90fb9e20712e61f962a06a65914bc937",
+    "shape": [
+      2048,
+      2048
+    ],
+    "source": "PolyBench-GPU-1.0/CUDA/LU/lu.cu",
+    "target": "A",
+    "tree": "P"
+  },
+  "MVT": {
+    "args": [
+      "a",
+      "vx",
+      "vy"
+    ],
+    "block": [
+      256,
+      1
+    ],
+    "buffers": {
+      "a": [
+        4096,
+        4096
+      ],
+      "vx": 4096,
+      "vy": 4096
+    },
+    "domain": [
+      0,
+      4096,
+      0,
+      1
+    ],
+    "dtype": "f4",
+    "grid": [
+      16,
+      1
+    ],
+    "has_reference": true,
+    "kernel": "mvt_kernel1",
+    "name": "MVT",
+    "note": "",
+    "ops": [
+      [
+        4096,
+        [
+          "ld",
+          "x",
+          "t"
+        ]
+      ]
+    ],
+    "outputs": [
+      "vx"
+    ],
+    "sha256": "83764e6633f3a0976423e0ba7ab351ac42b0eeb249bf59a9e3531c639d4923d6",
+    "shape": [
+      4096,
+      4096
+    ],
+    "source": "PolyBench-GPU-1.0/polybenchCodesCudaOpenClHMPPOpenAcc/CUDA/MVT/mvt.cu",
+    "target": "a",
+    "tree": "N"
+  },
+  "SYR2K": {
+    "args": [
+      1024,
+      1024,
+      32412.0,
+      2123.0,
+      "a",
+      "b",
+      "c"
+    ],
+    "block": [
+      32,
+      8
+    ],
+    "buffers": {
+      "a": [
+        1024,
+        1024
+      ],
+      "b": 1048576,
+      "c": 1048576
+    },
+    "domain": [
+      0,
+      1024,
+      0,
+      1024
+    ],
+    "dtype": "f4",
+    "grid": [
+      32,
+      128
+    ],
+    "has_reference": true,
+    "kernel": "syr2k_kernel",
+    "name": "SYR2K",
+    "note": "",
+    "ops": [
+      [
+        1024,
+        [
+          "ld",
+          "y",
+          "t"
+        ],
+        [
+          "ld",
+          "x",
+          "t"
+        ]
+      ]
+    ],
+    "outputs": [
+      "c"
+    ],
+    "sha256": "6e25029d1b77d257ed41ddee95f54ce22c4dd6ed026b53a6ee1e1d82c362f960",
+    "shape": [
+      1024,
+      1024
+    ],
+    "source": "PolyBench-GPU-1.0/CUDA/SYR2K/syr2k.cu",
+    "target": "a",
+    "tree": "P"
+  },
+  "SYRK": {
+    "args": [
+      1024,
+      1024,
+      32412.0,
+      2123.0,
+      "a",
+      "c"
+    ],
+    "block": [
+      32,
+      8
+    ],
+    "buffers": {
+      "a": [
+        1024,
+        1024
+      ],
+      "c": 1048576
+    },
+    "domain": [
+      0,
+      1024,
+      0,
+      1024
+    ],
+    "dtype": "f4",
+    "grid": [
+      32,
+      128
+    ],
+    "has_reference": true,
+    "kernel": "syrk_kernel",
+    "name": "SYRK",
+    "note": "",
+    "ops": [
+      [
+        1024,
+        [
+          "ld",
+          "y",
+          "t"
+        ],
+        [
+          "ld",
+          "x",
+          "t"
+        ]
+      ]
+    ],
+    "outputs": [
+      "c"
+    ],
+    "sha256": "7e208416e8b6c59b52ab9c2ba295c06802c2d1b48968374be6a6d6a618948f1f",
+    "shape": [
+      1024,
+      1024
+    ],
+    "source": "PolyBench-GPU-1.0/CUDA/SYRK/syrk.cu",
+    "target": "a",
+    "tree": "P"
+  },
+  "b+tree": {
+    "block": [
+      256,
+      1
+    ],
+    "dependencies": {
+      "cuda/b+tree/common.h": "e2b24b975dfe882021fcc762bec9145e210e1c15500ca3b0a99f2267624025d7"
+    },
+    "domain": null,
+    "dtype": null,
+    "grid": [
+      1,
+      1
+    ],
+    "has_reference": false,
+    "kernel": "findK",
+    "name": "b+tree",
+    "note": "树节点结构与间接索引",
+    "ops": null,
+    "sha256": "4c79bdc48cc5bc03612e703ac86f13e190f7f5f3b6b1f32616447a12113fefb7",
+    "shape": null,
+    "source": "Rodinia-3.1/cuda/b+tree/kernel/kernel_gpu_cuda.cu",
+    "target": null,
+    "tree": "R"
+  },
+  "backprop": {
+    "args": [
+      "in",
+      "out",
+      "input_hidden_cuda",
+      "part",
+      65536,
+      16
+    ],
+    "block": [
+      16,
+      16
+    ],
+    "buffers": {
+      "in": 65537,
+      "input_hidden_cuda": [
+        65537,
+        17
+      ],
+      "out": 17,
+      "part": 65536
+    },
+    "domain": [
+      0,
+      16,
+      0,
+      65536
+    ],
+    "dtype": "f4",
+    "grid": [
+      1,
+      4096
+    ],
+    "has_reference": true,
+    "kernel": "bpnn_layerforward_CUDA",
+    "name": "backprop",
+    "note": "",
+    "ops": [
+      [
+        1,
+        [
+          "ld",
+          "y",
+          "x",
+          1,
+          1
+        ],
+        [
+          "st",
+          "y",
+          "x",
+          1,
+          1
+        ]
+      ]
+    ],
+    "outputs": [
+      "input_hidden_cuda",
+      "part"
+    ],
+    "sha256": "eab4d08823a6e1e0e8687a8c5d146c205a519b20bb2e37f9b99a17b08dd608d3",
+    "shape": [
+      65537,
+      17
+    ],
+    "source": "Rodinia-3.1/cuda/backprop/backprop_cuda_kernel.cu",
+    "target": "input_hidden_cuda",
+    "tree": "R"
+  },
+  "bfs": {
+    "block": [
+      512,
+      1
+    ],
+    "domain": null,
+    "dtype": null,
+    "grid": [
+      1,
+      1
+    ],
+    "has_reference": false,
+    "kernel": "Kernel2",
+    "name": "bfs",
+    "note": "变长邻接表与向量",
+    "ops": null,
+    "sha256": "5ccaaa2713d64134bb8a324eae047517c8ba43f1557d2fd52a86c01e09877dc6",
+    "shape": null,
+    "source": "Rodinia-3.1/cuda/bfs/kernel2.cu",
+    "target": null,
+    "tree": "R"
+  },
+  "cfd": {
+    "args": [
+      97152,
+      "variables"
+    ],
+    "block": [
+      192,
+      1
+    ],
+    "buffers": {
+      "variables": [
+        5,
+        97152
+      ]
+    },
+    "domain": [
+      0,
+      97152,
+      0,
+      1
+    ],
+    "dtype": "f4",
+    "grid": [
+      506,
+      1
+    ],
+    "has_reference": true,
+    "kernel": "cuda_initialize_variables",
+    "name": "cfd",
+    "note": "第一网格的 nelr 为 97,152，启动须恰好覆盖",
+    "ops": [
+      [
+        5,
+        [
+          "st",
+          "t",
+          "x"
+        ]
+      ]
+    ],
+    "outputs": [
+      "variables"
+    ],
+    "sha256": "b90fd9231e2959a399b503bf87fcbbd44b1c9bbd4008fe07f0a1502d045a7896",
+    "shape": [
+      5,
+      97152
+    ],
+    "source": "Rodinia-3.1/cuda/cfd/euler3d.cu",
+    "target": "variables",
+    "tree": "R"
+  },
+  "dwt2d": {
+    "args": [
+      "d_r",
+      "g",
+      "b",
+      "src",
+      1048576
+    ],
+    "block": [
+      256,
+      1
+    ],
+    "buffers": {
+      "b": 1048576,
+      "d_r": [
+        1024,
+        1024
+      ],
+      "g": 1048576,
+      "src": 786432
+    },
+    "domain": [
+      0,
+      1048576,
+      0,
+      1
+    ],
+    "dtype": "i4",
+    "grid": [
+      4096,
+      1
+    ],
+    "has_reference": false,
+    "kernel": "c_CopySrcToComponents",
+    "name": "dwt2d",
+    "note": "扩展布局，RGB 拆分的红色分量按图像宽度二维化，原接口为一维，未测小波变换",
+    "ops": "rgb",
+    "outputs": [
+      "d_r",
+      "g",
+      "b"
+    ],
+    "sha256": "fd481745f1c5078a23b71a99791beeafb1264491d705d5a9ded6c7c907658a15",
+    "shape": [
+      1024,
+      1024
+    ],
+    "source": "Rodinia-3.1/cuda/dwt2d/components.cu",
+    "target": "d_r",
+    "tree": "R"
+  },
+  "gaussian": {
+    "args": [
+      "m",
+      "a_cuda",
+      16,
+      0
+    ],
+    "block": [
+      512,
+      1
+    ],
+    "buffers": {
+      "a_cuda": [
+        16,
+        16
+      ],
+      "m": 256
+    },
+    "domain": [
+      0,
+      15,
+      0,
+      1
+    ],
+    "dtype": "f4",
+    "grid": [
+      1,
+      1
+    ],
+    "has_reference": true,
+    "kernel": "Fan1",
+    "name": "gaussian",
+    "note": "16² t=0",
+    "ops": [
+      [
+        1,
+        [
+          "ld",
+          "x",
+          0,
+          1,
+          0
+        ],
+        [
+          "ld",
+          0,
+          0
+        ]
+      ]
+    ],
+    "outputs": [
+      "m"
+    ],
+    "sha256": "8b383f5c5149cb70c84720cac80f9115fe2cfd06907e321e589250fc21a5a5a4",
+    "shape": [
+      16,
+      16
+    ],
+    "source": "Rodinia-3.1/cuda/gaussian/gaussian.cu",
+    "target": "a_cuda",
+    "tree": "R"
+  },
+  "heartwall": {
+    "args": [
+      "frame",
+      "T",
+      "R",
+      "C",
+      "tr",
+      "tc"
+    ],
+    "block": [
+      256,
+      1
+    ],
+    "buffers": {
+      "C": 51,
+      "R": 51,
+      "T": [
+        2601,
+        51
+      ],
+      "frame": 1048576,
+      "tc": 1020,
+      "tr": 1020
+    },
+    "dependencies": {
+      "cuda/heartwall/main.cu": "9ad3e8e470bc989585c9d699e51539e3cf2b52c794156337aef9020a6b6a7723"
+    },
+    "domain": [
+      0,
+      13056,
+      0,
+      1
+    ],
+    "dtype": "f4",
+    "grid": [
+      51,
+      1
+    ],
+    "has_reference": false,
+    "kernel": "kernel",
+    "name": "heartwall",
+    "note": "首帧分支，合并 endo/epi 模板与坐标表，原点位，合成 1024² 帧",
+    "ops": "templates",
+    "outputs": [
+      "T",
+      "tr",
+      "tc"
+    ],
+    "sha256": "5ef164410a6ccbcb473f09a6068b046f05338e84de46ee78d442acd9b97cab5a",
+    "shape": [
+      2601,
+      51
+    ],
+    "source": "Rodinia-3.1/cuda/heartwall/kernel.cu",
+    "target": "T",
+    "tree": "R"
+  },
+  "hotspot": {
+    "args": [
+      2,
+      "power",
+      "in",
+      "out",
+      512,
+      512,
+      2,
+      2,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      0.01,
+      0.0
+    ],
+    "block": [
+      16,
+      16
+    ],
+    "buffers": {
+      "in": 262144,
+      "out": 262144,
+      "power": [
+        512,
+        512
+      ]
+    },
+    "domain": [
+      0,
+      688,
+      0,
+      688
+    ],
+    "dtype": "f4",
+    "grid": [
+      43,
+      43
+    ],
+    "has_reference": true,
+    "kernel": "calculate_temp",
+    "name": "hotspot",
+    "note": "重叠块，读入掩码，h=2",
+    "ops": "overlap",
+    "outputs": [
+      "out"
+    ],
+    "sha256": "413a64f59de453aa107b6c00d2f5b4eb47191eb4dd3865b94ce0cb7819c789b9",
+    "shape": [
+      512,
+      512
+    ],
+    "source": "Rodinia-3.1/cuda/hotspot/hotspot.cu",
+    "target": "power",
+    "tree": "R"
+  },
+  "hotspot3D": {
+    "args": [
+      "p",
+      "in",
+      "out",
+      0.1,
+      512,
+      512,
+      8,
+      0.1,
+      0.1,
+      0.1,
+      0.1,
+      0.1,
+      0.1,
+      0.1
+    ],
+    "block": [
+      64,
+      4
+    ],
+    "buffers": {
+      "in": 2097152,
+      "out": 2097152,
+      "p": [
+        4096,
+        512
+      ]
+    },
+    "domain": [
+      0,
+      512,
+      0,
+      512
+    ],
+    "dtype": "f4",
+    "grid": [
+      8,
+      128
+    ],
+    "has_reference": true,
+    "kernel": "hotspotOpt1",
+    "name": "hotspot3D",
+    "note": "功率流，8 个平面",
+    "ops": [
+      [
+        1,
+        [
+          "ld",
+          "y",
+          "x",
+          0,
+          0
+        ]
+      ],
+      [
+        1,
+        [
+          "ld",
+          "y",
+          "x",
+          512,
+          0
+        ]
+      ],
+      [
+        1,
+        [
+          "ld",
+          "y",
+          "x",
+          1024,
+          0
+        ]
+      ],
+      [
+        1,
+        [
+          "ld",
+          "y",
+          "x",
+          1536,
+          0
+        ]
+      ],
+      [
+        1,
+        [
+          "ld",
+          "y",
+          "x",
+          2048,
+          0
+        ]
+      ],
+      [
+        1,
+        [
+          "ld",
+          "y",
+          "x",
+          2560,
+          0
+        ]
+      ],
+      [
+        1,
+        [
+          "ld",
+          "y",
+          "x",
+          3072,
+          0
+        ]
+      ],
+      [
+        1,
+        [
+          "ld",
+          "y",
+          "x",
+          3584,
+          0
+        ]
+      ]
+    ],
+    "outputs": [
+      "out"
+    ],
+    "sha256": "f8987fd50ab42b57303bc98c3bc4d91c81346573275be8967b20c89c66fe1257",
+    "shape": [
+      4096,
+      512
+    ],
+    "source": "Rodinia-3.1/cuda/hotspot3D/opt1.cu",
+    "target": "p",
+    "tree": "R"
+  },
+  "huffman": {
+    "args": [
+      "srcData",
+      "size",
+      "pos",
+      "out",
+      256
+    ],
+    "block": [
+      16,
+      1
+    ],
+    "buffers": {
+      "out": 262144,
+      "pos": 1024,
+      "size": 1024,
+      "srcData": [
+        1024,
+        256
+      ]
+    },
+    "domain": [
+      0,
+      1024,
+      0,
+      1
+    ],
+    "dtype": "u4",
+    "grid": [
+      64,
+      1
+    ],
+    "has_reference": true,
+    "kernel": "pack2",
+    "name": "huffman",
+    "note": "TESTING 的固定容量段，合成等长 4096 bit、起始偏移 1 bit，避免移位 32，非默认编码输出",
+    "ops": [
+      [
+        128,
+        [
+          "ld",
+          "x",
+          "t"
+        ]
+      ]
+    ],
+    "outputs": [
+      "out"
+    ],
+    "sha256": "405e250b1d75c62c96453245cbd3e5dcdeecc849f16035104e2034a1d943e146",
+    "shape": [
+      1024,
+      256
+    ],
+    "source": "Rodinia-3.1/cuda/huffman/pack_kernels.cu",
+    "target": "srcData",
+    "tree": "R"
+  },
+  "hybridsort": {
+    "args": [
+      "d_prefixoffsets",
+      "out",
+      1024
+    ],
+    "block": [
+      128,
+      1
+    ],
+    "buffers": {
+      "d_prefixoffsets": [
+        1024,
+        1024
+      ],
+      "out": 1024
+    },
+    "domain": [
+      0,
+      1024,
+      0,
+      1
+    ],
+    "dtype": "u4",
+    "grid": [
+      8,
+      1
+    ],
+    "has_reference": true,
+    "kernel": "bucketprefixoffset",
+    "name": "hybridsort",
+    "note": "",
+    "ops": [
+      [
+        1024,
+        [
+          "ld",
+          "t",
+          "x"
+        ],
+        [
+          "st",
+          "t",
+          "x"
+        ]
+      ]
+    ],
+    "outputs": [
+      "d_prefixoffsets",
+      "out"
+    ],
+    "sha256": "8c928889036b794cd56e9f02f401fddbfd2034bc209a531151722769bd03bb2b",
+    "shape": [
+      1024,
+      1024
+    ],
+    "source": "Rodinia-3.1/cuda/hybridsort/bucketsort_kernel.cu",
+    "target": "d_prefixoffsets",
+    "tree": "R"
+  },
+  "kmeans": {
+    "args": [
+      "input",
+      "out",
+      494020,
+      34
+    ],
+    "block": [
+      256,
+      1
+    ],
+    "buffers": {
+      "input": [
+        494020,
+        34
+      ],
+      "out": 16796680
+    },
+    "domain": [
+      0,
+      494020,
+      0,
+      1
+    ],
+    "dtype": "f4",
+    "grid": [
+      1936,
+      1
+    ],
+    "has_reference": true,
+    "kernel": "invert_mapping",
+    "name": "kmeans",
+    "note": "kdd_cup 形状，跳过 ID",
+    "ops": [
+      [
+        34,
+        [
+          "ld",
+          "x",
+          "t"
+        ]
+      ]
+    ],
+    "outputs": [
+      "out"
+    ],
+    "sha256": "3515a95824584b2fcaa50837fab0cfdc863e0f7589dec72b47a1e338a5dc12bf",
+    "shape": [
+      494020,
+      34
+    ],
+    "source": "Rodinia-3.1/cuda/kmeans/kmeans_cuda_kernel.cu",
+    "target": "input",
+    "tree": "R"
+  },
+  "lavaMD": {
+    "block": [
+      128,
+      1
+    ],
+    "dependencies": {
+      "cuda/lavaMD/main.h": "1242c89965144f3e1a9597731209f961840de659082e9c75376d2f72d6ad5ec1"
+    },
+    "domain": null,
+    "dtype": null,
+    "grid": [
+      1,
+      1
+    ],
+    "has_reference": false,
+    "kernel": "kernel_gpu_cuda",
+    "name": "lavaMD",
+    "note": "记录布局和邻盒偏移",
+    "ops": null,
+    "sha256": "4ef60591c16b61b60b1ca5ce10e8e3f31210172c05f0dc12605384d7c83347df",
+    "shape": null,
+    "source": "Rodinia-3.1/cuda/lavaMD/kernel/kernel_gpu_cuda.cu",
+    "target": null,
+    "tree": "R"
+  },
+  "leukocyte": {
+    "args": [
+      219,
+      640,
+      25,
+      25,
+      "dilated",
+      "texture"
+    ],
+    "block": [
+      176,
+      1
+    ],
+    "buffers": {
+      "dilated": [
+        219,
+        640
+      ],
+      "image": 140160
+    },
+    "domain": [
+      0,
+      140096,
+      0,
+      1
+    ],
+    "dtype": "f4",
+    "grid": [
+      796,
+      1
+    ],
+    "has_reference": false,
+    "kernel": "dilate_kernel",
+    "name": "leukocyte",
+    "note": "CUDA 12 纹理对象适配，圆盘半径 12，保留原网格截尾 64 像素",
+    "ops": "dilate",
+    "outputs": [
+      "dilated"
+    ],
+    "sha256": "a15c3b51d108c57e627d83b3aee1d1a3fcab86b096cf8b2d26cd564fc193e74d",
+    "shape": [
+      219,
+      640
+    ],
+    "source": "Rodinia-3.1/cuda/leukocyte/CUDA/find_ellipse_kernel.cu",
+    "target": "dilated",
+    "tree": "R"
+  },
+  "lud": {
+    "args": [
+      "m",
+      256,
+      0
+    ],
+    "block": [
+      16,
+      1
+    ],
+    "buffers": {
+      "m": [
+        256,
+        256
+      ]
+    },
+    "domain": [
+      0,
+      16,
+      0,
+      1
+    ],
+    "dtype": "f4",
+    "grid": [
+      1,
+      1
+    ],
+    "has_reference": true,
+    "kernel": "lud_diagonal",
+    "name": "lud",
+    "note": "首对角块",
+    "ops": [
+      [
+        16,
+        [
+          "ld",
+          "t",
+          "x"
+        ]
+      ],
+      [
+        15,
+        [
+          "st",
+          "t",
+          "x",
+          1,
+          0
+        ]
+      ]
+    ],
+    "outputs": [
+      "m"
+    ],
+    "sha256": "fe3d0a5f06c82947f54cbf6fd9a75342b61263808a1587ead929fc3f8763fdc0",
+    "shape": [
+      256,
+      256
+    ],
+    "source": "Rodinia-3.1/cuda/lud/cuda/lud_kernel.cu",
+    "target": "m",
+    "tree": "R"
+  },
+  "mummergpu": {
+    "block": [
+      32,
+      1
+    ],
+    "domain": null,
+    "dtype": null,
+    "grid": [
+      1,
+      1
+    ],
+    "has_reference": false,
+    "kernel": "mummergpuKernel",
+    "name": "mummergpu",
+    "note": "字符串及树记录",
+    "ops": null,
+    "sha256": "39dabf85bf10ea274bc633aea6e57853a29b72b703ebed54b89226205ffada16",
+    "shape": null,
+    "source": "Rodinia-3.1/cuda/mummergpu/src/mummergpu_kernel.cu",
+    "target": null,
+    "tree": "R"
+  },
+  "myocyte": {
+    "block": [
+      32,
+      1
+    ],
+    "dependencies": {
+      "cuda/myocyte/define.c": "2038a43f688b05b83aef097cf004850db4005f9aeb88e0b15b0df30f66720fa0",
+      "cuda/myocyte/embedded_fehlberg_7_8_2.cu": "62c92c8e20b8523c06acd7347fab3f993fc5ec3c7a367b0cf3b87b1d9dee2c50",
+      "cuda/myocyte/kernel_2.cu": "3167ea362247a616dd06f2dad3658237a8018f786e4053fd1a0be2328829fa4f",
+      "cuda/myocyte/kernel_cam_2.cu": "bc672c63b44891ecb18a769ccfc61d48fe06d507d0eb8ec4c958516818f18db4",
+      "cuda/myocyte/kernel_ecc_2.cu": "a2499e47a949e5128657ba21d94315b3ca5690fcc15b0399b1a5cd40d7638985",
+      "cuda/myocyte/kernel_fin_2.cu": "f69456bec86498b497a920f058174dabefa32eba8de882d50bd76a12e6fac212",
+      "data/myocyte/params.txt": "2014aaed43b6c70b82e74fc0568566ae908f9c42d439161ed729238cde481a91",
+      "data/myocyte/y.txt": "e928a69f1a896f958bd3719b4226aa0495ccfa0bbaf602c6fd6bd496822cb299"
+    },
+    "domain": [
+      0,
+      32,
+      0,
+      1
+    ],
+    "dtype": "f4",
+    "grid": [
+      1,
+      1
+    ],
+    "has_reference": true,
+    "kernel": "solver_2",
+    "name": "myocyte",
+    "note": "32 workloads, xmax=1, x only",
+    "ops": [
+      [
+        1,
+        [
+          "st",
+          "x",
+          1
+        ]
+      ],
+      [
+        1,
+        [
+          "ld",
+          "x",
+          1
+        ],
+        [
+          "st",
+          "x",
+          1
+        ]
+      ]
+    ],
+    "sha256": "f66673e46c627bb834faf4ccd6705163d40ce3a93cc46c00dc4f9f0d16b71461",
+    "shape": [
+      32,
+      2
+    ],
+    "source": "Rodinia-3.1/cuda/myocyte/solver_2.cu",
+    "target": "x",
+    "tree": "R"
+  },
+  "nn": {
+    "block": [
+      32,
+      1
+    ],
+    "domain": null,
+    "dtype": null,
+    "grid": [
+      1,
+      1
+    ],
+    "has_reference": false,
+    "kernel": "euclid",
+    "name": "nn",
+    "note": "坐标记录与一维距离",
+    "ops": null,
+    "sha256": "c89fd5eb970ba94a56f4a94aa2fcc54235f7c602775675dbcd8a23e3e5f4e6c6",
+    "shape": null,
+    "source": "Rodinia-3.1/cuda/nn/nn_cuda.cu",
+    "target": null,
+    "tree": "R"
+  },
+  "nw": {
+    "args": [
+      "referrence",
+      "matrix",
+      2049,
+      10,
+      1,
+      128
+    ],
+    "block": [
+      16,
+      1
+    ],
+    "buffers": {
+      "matrix": 4198401,
+      "referrence": [
+        2049,
+        2049
+      ]
+    },
+    "domain": [
+      0,
+      16,
+      0,
+      1
+    ],
+    "dtype": "i4",
+    "grid": [
+      1,
+      1
+    ],
+    "has_reference": true,
+    "kernel": "needle_cuda_shared_1",
+    "name": "nw",
+    "note": "首条反对角线 i=1",
+    "ops": [
+      [
+        16,
+        [
+          "ld",
+          "t",
+          "x",
+          1,
+          1
+        ]
+      ]
+    ],
+    "outputs": [
+      "matrix"
+    ],
+    "sha256": "310270b47a25cb1fd352c0e959b4fa0a0e8b639c72668017a5511128f57af0e8",
+    "shape": [
+      2049,
+      2049
+    ],
+    "source": "Rodinia-3.1/cuda/nw/needle_kernel.cu",
+    "target": "referrence",
+    "tree": "R"
+  },
+  "particlefilter": {
+    "args": [
+      "X",
+      "Y",
+      "xj",
+      "yj",
+      "CDF",
+      "ind",
+      "objxy",
+      "like",
+      "I",
+      "u",
+      "weights",
+      1000,
+      69,
+      163840,
+      1,
+      128,
+      10,
+      "seed",
+      "sums"
+    ],
+    "block": [
+      512,
+      1
+    ],
+    "buffers": {
+      "CDF": 2000,
+      "I": 40960,
+      "X": 2000,
+      "Y": 2000,
+      "ind": [
+        1000,
+        69
+      ],
+      "like": 2000,
+      "objxy": 138,
+      "seed": 1000,
+      "sums": 4,
+      "u": 2000,
+      "weights": 2000,
+      "xj": 2000,
+      "yj": 2000
+    },
+    "domain": [
+      0,
+      1000,
+      0,
+      1
+    ],
+    "dtype": "i4",
+    "grid": [
+      2,
+      1
+    ],
+    "has_reference": false,
+    "kernel": "likelihood_kernel",
+    "name": "particlefilter",
+    "note": "第一帧合成粒子居中，必须检查 ind 不触发越界回写，按源码计重复读",
+    "ops": [
+      [
+        69,
+        [
+          "st",
+          "x",
+          "t"
+        ],
+        [
+          "ld",
+          "x",
+          "t"
+        ]
+      ],
+      [
+        69,
+        [
+          "ld",
+          "x",
+          "t"
+        ],
+        [
+          "ld",
+          "x",
+          "t"
+        ]
+      ]
+    ],
+    "outputs": [
+      "ind",
+      "X",
+      "Y",
+      "like",
+      "weights",
+      "seed",
+      "sums"
+    ],
+    "sha256": "098e0931d56a8444b0af6be9e7e58b08d4c272648867adf9969d9fd6e3a1d76a",
+    "shape": [
+      1000,
+      69
+    ],
+    "source": "Rodinia-3.1/cuda/particlefilter/ex_particle_CUDA_float_seq.cu",
+    "target": "ind",
+    "tree": "R"
+  },
+  "pathfinder": {
+    "args": [
+      20,
+      "gpuWall",
+      "src",
+      "out",
+      100000,
+      100,
+      0,
+      20
+    ],
+    "block": [
+      256,
+      1
+    ],
+    "buffers": {
+      "gpuWall": [
+        99,
+        100000
+      ],
+      "out": 100000,
+      "src": 100000
+    },
+    "domain": [
+      0,
+      118528,
+      0,
+      1
+    ],
+    "dtype": "i4",
+    "grid": [
+      463,
+      1
+    ],
+    "has_reference": true,
+    "kernel": "dynproc_kernel",
+    "name": "pathfinder",
+    "note": "首轮 20 步，逐步缩小掩码",
+    "ops": "shrinking",
+    "outputs": [
+      "out"
+    ],
+    "sha256": "28ec654fa2b65882f15a246d082e69531cf94c162efd4569425fb00088759edd",
+    "shape": [
+      99,
+      100000
+    ],
+    "source": "Rodinia-3.1/cuda/pathfinder/pathfinder.cu",
+    "target": "gpuWall",
+    "tree": "R"
+  },
+  "srad": {
+    "args": [
+      "E",
+      "W",
+      "N",
+      "S",
+      "J",
+      "C_cuda",
+      2048,
+      2048,
+      0.5
+    ],
+    "block": [
+      16,
+      16
+    ],
+    "buffers": {
+      "C_cuda": [
+        2048,
+        2048
+      ],
+      "E": 4194304,
+      "J": 4194304,
+      "N": 4194304,
+      "S": 4194304,
+      "W": 4194304
+    },
+    "domain": [
+      0,
+      2048,
+      0,
+      2048
+    ],
+    "dtype": "f4",
+    "grid": [
+      128,
+      128
+    ],
+    "has_reference": true,
+    "kernel": "srad_cuda_1",
+    "name": "srad",
+    "note": "v2，J 首尾预留额外行，容纳覆盖前的边界读",
+    "ops": [
+      [
+        1,
+        [
+          "st",
+          "y",
+          "x"
+        ]
+      ]
+    ],
+    "outputs": [
+      "C_cuda",
+      "E",
+      "W",
+      "N",
+      "S"
+    ],
+    "sha256": "e8a9b6a73c5066b1827058c45bb90caaa7cfa9e0ec89f10919e5997b7d47a89b",
+    "shape": [
+      2048,
+      2048
+    ],
+    "source": "Rodinia-3.1/cuda/srad/srad_v2/srad_kernel.cu",
+    "target": "C_cuda",
+    "tree": "R"
+  },
+  "streamcluster": {
+    "args": [
+      65536,
+      256,
+      0,
+      "points",
+      10,
+      11,
+      "coord_d",
+      "work",
+      "centers",
+      "switch"
+    ],
+    "block": [
+      512,
+      1
+    ],
+    "buffers": {
+      "centers": 65536,
+      "coord_d": [
+        256,
+        65536
+      ],
+      "points": 393216,
+      "switch": 65536,
+      "work": 720896
+    },
+    "domain": [
+      0,
+      65536,
+      0,
+      1
+    ],
+    "dtype": "f4",
+    "grid": [
+      128,
+      1
+    ],
+    "has_reference": true,
+    "kernel": "kernel_compute_cost",
+    "name": "streamcluster",
+    "note": "满批，候选点 x=0",
+    "ops": [
+      [
+        256,
+        [
+          "ld",
+          "t",
+          "x"
+        ],
+        [
+          "ld",
+          "t",
+          0
+        ]
+      ]
+    ],
+    "outputs": [
+      "work",
+      "switch"
+    ],
+    "sha256": "ce4e0ea7ef907af4e5894fe4568bc72a043b9b57f65fbf6e5d531d3d0e7cd4fc",
+    "shape": [
+      256,
+      65536
+    ],
+    "source": "Rodinia-3.1/cuda/streamcluster/streamcluster_cuda.cu",
+    "target": "coord_d",
+    "tree": "R"
+  }
+}

@@ -1,0 +1,313 @@
+const $ = (selector) => document.querySelector(selector);
+const form = $("#inputs");
+const preset = $("#preset");
+const launch = $("#launch");
+const state = $("#run-state");
+const error = $("#form-error");
+const boot = JSON.parse($("#bootstrap").textContent);
+const field = (name) => form.elements.namedItem(name);
+const dims = (pair) => pair[1] === 1 ? String(pair[0]) : pair.join(" × ");
+const loading = (message) => { state.textContent = message; state.hidden = false; };
+const layerNames = ["第一层 · 地址与访存请求", "第二层 · 缓存与复用",
+  "第三层 · 执行组织与等待", "第四层 · 地址翻译与 DRAM"];
+let lastResult;
+let busy = false;
+function setText(selector, value) {
+  $(selector).textContent = value;
+}
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+const numbers = new Intl.NumberFormat("zh-CN");
+
+function counterCell(values, paired, change = false) {
+  const cell = element("td");
+  for (const index of paired ? [0, 1] : [0]) {
+    const count = values[index];
+    const sign = change && count > 0 ? "+" : "";
+    const span = element("span", "", count == null ? "—" : sign + numbers.format(BigInt(count)));
+    if (change && count != null && BigInt(count) !== 0n) span.className = "changed";
+    cell.append(span);
+  }
+  return cell;
+}
+
+function renderCounters(data) {
+  const counters = data.counters;
+  const status = counters?.status || "unavailable";
+  const rows = counters?.rows || [];
+  const names = {ok: "采集完成", partial: "部分可用", unavailable: "无法采集"};
+  const paired = data.measurement.rounds > 0;
+  const area = $("#counter-table");
+  $("#counter-status").dataset.status = status;
+  setText("#counter-status", "Nsight Compute · " + names[status]);
+  const table = element("table");
+  const header = table.createTHead().insertRow();
+  const labels = !rows.length ? ["项目", "结果"] : paired
+    ? ["指标", "采集顺序", "pad0", "pad" + data.pad, "变化（候选 − pad0）"]
+    : ["指标", "原布局"];
+  for (const label of labels) {
+    const cell = element("th", "", label);
+    cell.scope = "col";
+    header.append(cell);
+  }
+  const body = table.createTBody();
+  if (status !== "ok" || !rows.length) {
+    const row = body.insertRow();
+    const info = element("td", "counter-note", counters?.message || "本次没有可用的硬件计数。");
+    info.colSpan = labels.length - 1;
+    row.append(element("th", "", "采集状态"), info);
+  }
+  for (const item of rows) {
+    const row = body.insertRow();
+    const title = element("th", "", item.label);
+    title.scope = "row";
+    row.append(title);
+    if (paired) {
+      const order = element("td", "order");
+      order.append(element("span", "", "正序 · pad0 先"),
+                   element("span", "", "逆序 · pad" + data.pad + " 先"));
+      row.append(order);
+    }
+    row.append(counterCell(item.baseline, paired));
+    if (paired) {
+      const changes = item.candidate.map((value, i) =>
+        value == null || item.baseline[i] == null ? null : BigInt(value) - BigInt(item.baseline[i]));
+      row.append(counterCell(item.candidate, true), counterCell(changes, true, true));
+    }
+  }
+  area.replaceChildren(table);
+}
+
+function launchOptions(selected = 0) {
+  const spec = boot.presets[preset.value];
+  launch.replaceChildren();
+  const rows = Number(field("rows").value);
+  for (const [index, opt] of spec.launches.entries()) {
+    const grid = spec.resizable && rows > 0 ? [Math.ceil(rows / opt.block[0]), 1] : opt.grid;
+    const title = "grid " + dims(grid) + " · block " + dims(opt.block);
+    launch.add(new Option(title + (index === 0 ? "（默认）" : ""), index));
+  }
+  if (spec.custom_launch) launch.add(new Option("自定义一维启动", "custom"));
+  launch.value = String(selected);
+  launch.disabled = launch.options.length === 1;
+  if (launch.value !== "custom") applyLaunch();
+}
+
+function applyLaunch() {
+  const spec = boot.presets[preset.value];
+  const opt = spec.launches[launch.value];
+  if (opt) {
+    field("block").value = dims(opt.block);
+    field("grid").value = spec.resizable ? Math.ceil(Number(field("rows").value)/opt.block[0]) : dims(opt.grid);
+  } else {
+    $(".advanced").open = true;
+    field("block").focus();
+    field("block").select();
+  }
+}
+
+function loadPreset(name) {
+  const spec = boot.presets[name];
+  const scalar = {f4: "FP32", i4: "INT32", u4: "UINT32"}[spec.dtype];
+  const target = spec.target ? spec.target + " · " + scalar : "无独立行距";
+  $("#scope").replaceChildren(new Option("单核 · " + target));
+  setText("#kernel-id", spec.suite + " / " + spec.kernel + (spec.source ? " · " + spec.source : ""));
+  setText("#launch-limit", [spec.reason, spec.note].filter(Boolean).join(" "));
+  setText("#launch-help", spec.kernel + " · " + target);
+  for (const key of ["rows", "width"]) {
+    const input = field(key);
+    input.value = spec[key] ?? "";
+    input.disabled = !spec.target;
+    input.readOnly = !spec.resizable;
+    input.max = spec.resizable ? spec.max_dim : 2147483647;
+    input.placeholder = spec.target ? "" : "不适用";
+  }
+  for (const name of ["block","grid"]) {
+    const input = field(name);
+    input.type = spec.custom_launch ? "number" : "text";
+    input.readOnly = !spec.custom_launch;
+    input.min = 1;
+    input.max = name === "block" ? 1024 : 1048576;
+  }
+  field("base").value = "0";
+  field("max_pad").value = "64";
+  field("base").disabled = field("max_pad").disabled = !spec.target;
+  launchOptions();
+}
+
+function payload() {
+  const spec = boot.presets[preset.value];
+  const request = {preset: preset.value};
+  if (spec.target) {
+    for (const key of ["rows","width","max_pad","base"]) request[key] = field(key).value;
+  }
+  if (spec.custom_launch) {
+    request.block = field("block").value;
+    request.grid = field("grid").value;
+  } else {
+    Object.assign(request, spec.launches[launch.value]);
+  }
+  return request;
+}
+
+function renderMeasurement(data) {
+  const m = data.measurement;
+  const paired = m.rounds > 0;
+  const table = element("table");
+  const body = table.createTBody();
+  const verdict = body.insertRow();
+  verdict.id = "verdict-box";
+  verdict.dataset.direction = m.direction;
+  const text = element("strong", "", m.verdict);
+  text.id = "verdict";
+  const result = element("td");
+  result.append(text);
+  if (paired) {
+    result.append(" · " + m.speedup.toFixed(4) + "× · 节时率 " +
+      (m.saved_pct > 0 ? "+" : "") + m.saved_pct.toFixed(2) + "%");
+  } else {
+    result.append(data.pad === null ? " · 无独立行距" : " · 仅运行 pad0");
+  }
+  verdict.append(element("th", "", paired ? "pad" + data.pad + " 相对 pad0" : "性能方向"), result);
+  const rows = paired ? [
+    ["pad0 耗时中位数", m.baseline_us.toFixed(3) + " µs"],
+    ["pad" + data.pad + " 耗时中位数", m.candidate_us.toFixed(3) + " µs"],
+    ["配对节时中位数", m.saved_us.toFixed(3) + " µs"],
+    ["各进程更快轮数", m.wins.map(x => x + " / 8").join("  ·  ")],
+    ["各进程更慢轮数", m.losses.map(x => x + " / 8").join("  ·  ")],
+    ["各进程节时中位数 / µs", m.process_saved_us.map(x => x.toFixed(3)).join("  ·  ")],
+  ] : [["原布局单次校验耗时", m.baseline_check_us.toFixed(3) + " µs"]];
+  rows.push(["GPU", m.device.device],
+            ["核函数", data.kernel],
+            ["启动配置", "grid " + dims(data.parameters.grid) + " · block " + dims(data.parameters.block)],
+            ["输出校验", m.checks + " 次通过"]);
+  for (const [name, value] of rows) {
+    const row = body.insertRow();
+    row.append(element("th", "", name), element("td", "", value));
+  }
+  $("#timing").replaceChildren(table);
+}
+
+function clearResults() {
+  lastResult = null;
+  for (const id of ["#pad-result", "#measurement", "#counters", "#explanation"]) {
+    $(id).hidden = true;
+  }
+}
+
+function render(data) {
+  setText("#pad-value", data.pad ?? "不适用");
+  $("#pad-unit").hidden = data.pad === null;
+  $("#pad-result").classList.toggle("limited", data.pad === null);
+  $("#pad-result").hidden = false;
+  if (!data.measurement) return;
+  renderMeasurement(data);
+  renderCounters(data);
+  setText("#layer-context", data.parameters.preset + " · " + data.kernel);
+  const items = data.layers.map((text, i) => {
+    const li = element("li");
+    li.append(element("h3", "", layerNames[i]), element("p", "", text));
+    return li;
+  });
+  $("#layers").replaceChildren(...items);
+  lastResult = data;
+  $("#measurement").hidden = $("#counters").hidden = $("#explanation").hidden = false;
+}
+
+async function request(path, data) {
+  const response = await fetch(path, data === undefined ? {} : {
+    method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(data)
+  });
+  const json = await response.json();
+  if (!response.ok) throw new Error(json.error || "请求失败，请检查本地服务。");
+  return json;
+}
+
+async function execute(live) {
+  if (busy) return;
+  const values = payload();
+  const unlock = Array.from(form.elements).filter(control => !control.disabled);
+  busy = true;
+  for (const control of unlock) control.disabled = true;
+  error.hidden = true;
+  clearResults();
+  loading(live ? "正在准备真机实验…" : "正在计算补量…");
+  try {
+    let result;
+    if (live) {
+      let job = await request("/api/run", values);
+      while (job.status === "running") {
+        loading(job.message);
+        await new Promise(resolve => setTimeout(resolve, 450));
+        job = await request("/api/jobs/" + job.id);
+      }
+      if (job.status !== "done") throw new Error(job.message);
+      result = job.result;
+    } else {
+      result = await request("/api/analyze", values);
+    }
+    render(result);
+    state.hidden = true;
+    if (live) $("#pad-result").scrollIntoView({block: "start"});
+  } catch (failure) {
+    error.textContent = failure instanceof TypeError ? "连接或结果解析失败，请检查本地服务。" : failure.message;
+    error.hidden = false;
+    state.hidden = true;
+  } finally {
+    for (const control of unlock) control.disabled = false;
+    busy = false;
+  }
+}
+
+function dirty() {
+  clearResults();
+  loading("参数已更改，请重新计算或启动真机实验。");
+  error.hidden = true;
+}
+
+for (const suite of ["PolyBench/GPU", "Rodinia"]) {
+  const group = element("optgroup");
+  group.label = suite;
+  for (const [name, data] of Object.entries(boot.presets)) {
+    if (data.suite === suite) group.append(new Option(name, name));
+  }
+  preset.append(group);
+}
+preset.value = "BICG";
+loadPreset(preset.value);
+preset.addEventListener("change", () => { loadPreset(preset.value); dirty(); });
+launch.addEventListener("change", () => { applyLaunch(); dirty(); });
+field("rows").addEventListener("input", () => {
+  if (launch.value !== "custom") launchOptions(launch.value);
+});
+for (const name of ["block", "grid"]) {
+  field(name).addEventListener("input", () => {
+    launch.value = "custom";
+    if (name === "block") field("grid").value = "";
+  });
+}
+form.addEventListener("input", dirty);
+form.addEventListener("invalid", event => {
+  const advanced = event.target.closest("details");
+  if (advanced) advanced.open = true;
+}, true);
+form.addEventListener("submit", event => {
+  event.preventDefault();
+  execute(event.submitter?.id === "run");
+});
+$("#download").addEventListener("click", () => {
+  if (!lastResult?.measurement) return;
+  const file = new Blob([JSON.stringify(lastResult, null, 2)], {type:"application/json"});
+  const link = element("a");
+  link.href = URL.createObjectURL(file);
+  link.download = lastResult.parameters.preset + "-" + Date.now() + ".json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+});
+execute(false);

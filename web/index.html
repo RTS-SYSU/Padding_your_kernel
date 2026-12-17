@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN" data-type="software" data-radius="sharp" data-buttons="solid">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <meta name="theme-color" content="#292e2f">
+  <meta name="description" content="计算 CUDA 矩阵行尾补量，运行本地真机实验并查看计时、硬件计数和四层解释。">
+  <meta property="og:title" content="Padding your kernel">
+  <meta property="og:description" content="CUDA 行尾补量与真机实验工作台。">
+  <link rel="icon" href="mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="experiment.css">
+  <title>CUDA 行尾补量 · Padding your kernel</title>
+</head>
+<body>
+  <header class="topbar">
+    <a class="skip" href="#top">跳到计算页</a>
+    <a class="brand" href="./">Padding your kernel</a>
+  </header>
+
+  <main id="top" class="worksheet">
+    <h1>CUDA 行尾补量</h1>
+
+    <form id="inputs" aria-label="计算参数">
+      <div class="parameters">
+        <label for="preset">算子</label>
+        <select id="preset" name="preset"></select>
+        <label for="width">逻辑宽度 <var>W</var></label>
+        <input id="width" name="width" type="number" min="1" max="2147483647" step="1" required>
+        <label for="rows">行数 <var>R</var></label>
+        <input id="rows" name="rows" type="number" min="1" max="2147483647" step="1" required>
+        <label for="max-pad">补量上限</label>
+        <input id="max-pad" name="max_pad" type="number" min="0" max="64" step="1" value="64" required>
+        <button class="primary" type="submit">计算补量</button>
+      </div>
+      <div class="launch-row">
+        <label for="launch">常用启动配置</label>
+        <select id="launch" aria-describedby="launch-help"></select>
+        <span id="launch-help"></span>
+        <button type="submit" class="primary" id="run" value="gpu">启动真机实验</button>
+      </div>
+      <details class="advanced">
+        <summary>高级参数</summary>
+        <p class="kernel-id" id="kernel-id"></p>
+        <div class="advanced-fields">
+          <label>分析范围 <select id="scope" name="scope" disabled></select></label>
+          <label>目标矩阵基地址 / B <input name="base" value="0" required spellcheck="false" autocomplete="off"></label>
+          <label>线程块 block <input name="block" required autocomplete="off"></label>
+          <label>网格 grid <input name="grid" placeholder="按有效域计算" autocomplete="off"></label>
+        </div>
+        <p id="launch-limit"></p>
+        <p>基地址用于计算补量。真机由程序分配显存，要求与模型基址同为 4 KiB 对齐。补量上限为 64 个元素。</p>
+      </details>
+      <p id="form-error" role="alert" hidden></p>
+    </form>
+
+    <p class="run-state" id="run-state" role="status" hidden></p>
+    <p class="recommendation" id="pad-result" aria-live="polite" hidden>
+      <span>pad</span>
+      <strong id="pad-value"></strong>
+      <span id="pad-unit">元素 / 行</span>
+    </p>
+
+    <section class="comparison" id="measurement" aria-labelledby="measurement-title" hidden>
+      <div class="section-heading">
+        <h2 id="measurement-title">真机实验结果</h2>
+        <button type="button" class="download" id="download">下载实验记录</button>
+      </div>
+      <div id="timing" class="table-region" tabindex="0" role="region" aria-label="真机结果表"></div>
+    </section>
+    <section class="comparison" id="counters" aria-labelledby="counters-title" hidden>
+      <div class="section-heading">
+        <h2 id="counters-title">硬件计数</h2>
+        <span id="counter-status"></span>
+      </div>
+      <div id="counter-table" class="table-region" tabindex="0" role="region" aria-label="本次硬件计数"></div>
+    </section>
+    <section class="comparison" id="explanation" aria-labelledby="layers-title" hidden>
+      <div class="section-heading">
+        <h2 id="layers-title">四层解释</h2>
+        <span id="layer-context"></span>
+      </div>
+      <ol class="derivation" id="layers"></ol>
+    </section>
+  </main>
+
+  <script id="bootstrap" type="application/json"><!-- bootstrap --></script>
+  <script src="app.js" defer></script>
+</body>
+</html>

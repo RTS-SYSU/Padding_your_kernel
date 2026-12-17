@@ -1,398 +1,171 @@
-"""Run one configured, warm-only native research benchmark at a time."""
-
-import ast
-import csv
-from copy import deepcopy
-from importlib.util import find_spec
+"""Local, single-flight device jobs. Measured times never enter selection."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import json
-from math import isclose, isfinite, prod
-import os
+from math import isfinite
 from pathlib import Path
-import signal
+from secrets import token_hex
 from statistics import median
 import subprocess
 import sys
-from tempfile import mkdtemp
-from threading import Lock, Thread
-import traceback
-from uuid import uuid4
+from threading import Lock
 
-from .presets import analyze_preset, list_presets
-
-
-SUITE = Path("experiment_23_suite_single_pad")
-RUNNER = SUITE / "run_experiment.py"
-PROTOCOL = (3, 11, 3)
-PREPARE_TIMEOUT = 120
-MEASURE_TIMEOUT = 300
-
-# This fixed, CPU-only bridge asks the trusted local runner to freeze its
-# sources and validate the actual fixture before involving CUDA. Arguments
-# are normalized preset identifiers and a directory owned by the manager.
-_PREPARE = """
-import json
-from pathlib import Path
-import sys
-
-out, suite = map(Path, sys.argv[1:3])
-slug, case = sys.argv[3:5]
-sys.path[:0] = [str(suite), str(suite.parent)]
-from plan import freeze
-from run_experiment import layouts
-from workloads import workload
-
-frozen = freeze(out)
-if frozen["cache_preparation"] != ("primed",):
-    raise ValueError("The source is not the warm-only runner")
-rows = [r for r in frozen["rows"] if (r["slug"], r["case"]) == (slug, case)]
-if len(rows) != 1:
-    raise ValueError("Expected exactly one source case")
-row = rows[0]
-_, spec, _ = workload(row)
-cases = layouts(row, spec)
-fixture = {}
-for p, data in cases.items():
-    fixture[p] = {
-        "buffers": {
-            name: [list(value.shape), value.dtype.name]
-            for name, value in data["buffers"].items()
-        },
-        "bytes": sum(int(value.nbytes) for value in data["buffers"].values()),
-        "outputs": {name: int(value.size) for name, value in data["expected"].items()},
-        "launches": len(data["steps"]),
-    }
-(out / "preflight.json").write_text(json.dumps(fixture), encoding="utf-8")
-"""
+from .counters import collect, explain
+from .datasets import worker_env
+from .model import prepare, analyze
 
 
 class BusyError(RuntimeError):
-    """A native job already owns this manager."""
+    pass
 
 
-class _RunError(RuntimeError):
-    """A static, user-facing error that can be returned without leaking paths."""
+def run_process(params, pad, index):
+    # From a checkout the package root is src/. From an installation it is site-packages.
+    options = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+    command = [sys.executable, "-B", "-X", "utf8", "-m", "padding_your_kernel.worker"]
+    data = json.dumps(dict(parameters=params, pad=pad, index=index))
+    try:
+        proc = subprocess.run(command, input=data, cwd=Path(__file__).resolve().parents[1],
+                              encoding="utf8", errors="replace", capture_output=True,
+                              timeout=180, env=worker_env(), **options)
+    except FileNotFoundError as exc:
+        raise RuntimeError(
+            f"无法启动真机子进程。请检查工作台使用的 Python 路径 {sys.executable}，"
+            "关闭旧工作台后，在有效环境中重新启动服务。"
+        ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("单个 GPU 进程超过 180 秒，已终止。没有使用不完整的测量。") from exc
+    if proc.returncode:
+        details = (proc.stderr or proc.stdout or f"进程退出码 {proc.returncode}").strip()
+        raise RuntimeError(f"真机实验失败。{details[-850:]}")
+    return json.loads(proc.stdout)
 
 
-def _preset_target(name):
-    if not isinstance(name, str):
-        raise ValueError("请选择允许原生实测的预设。")
-    canonical = name.strip().lower()
-    preset = next((item for item in list_presets() if item.name == canonical), None)
-    if preset is None:
-        raise ValueError("请选择允许原生实测的预设。")
-    slug = "mvt" if canonical == "mvt-4096" else canonical
-    case = preset.case if slug == "mvt" else "default"
-    source = "experiment_07_mvt" if slug == "mvt" else preset.source.split("/", 1)[0]
-    return canonical, slug, case, source, analyze_preset(canonical)
+def _times(triplet):
+    if len(triplet) != 3 or not all(type(t) in (int, float) and isfinite(t) and t > 0 for t in triplet):
+        raise ValueError("CUDA event 计时无效。")
+    return median(triplet)
 
 
-def _read_json(path):
-    with path.open(encoding="utf-8-sig") as stream:
-        return json.load(stream)
+def _timing(processes):
+    """Compare each process independently before reporting an overall direction."""
+    medians, wins, losses = [], [], []
+    for rounds in processes:
+        changes = [a - b for a, b in rounds]
+        medians.append(median(changes))
+        wins.append(sum(d > 0 for d in changes))
+        losses.append(sum(d < 0 for d in changes))
+    direction = ("faster" if min(medians) > 10 and min(wins) >= 6 else
+                 "slower" if max(medians) < -10 and min(losses) >= 6 else "unresolved")
+    return dict(direction=direction, process_saved_us=medians, wins=wins, losses=losses)
 
 
-def _warm_only(path):
-    """Read the runner's literal mode declaration without importing research code."""
-    assignments = []
-    for node in ast.parse(path.read_text(encoding="utf-8-sig")).body:
-        if isinstance(node, ast.Assign) and any(
-            isinstance(target, ast.Name) and target.id == "MODES" for target in node.targets
-        ):
-            assignments.append(ast.literal_eval(node.value))
-    return assignments == [("primed",)]
+def summarize(pad, records):
+    if len(records) != (3 if pad else 1):
+        raise ValueError("实验进程数量不完整。")
+    first = records[0]
+    device = first["device"]
+    if any(r["device"] != device or r["checks"] < 1 or
+           r.get("cubin") != first.get("cubin") for r in records):
+        raise ValueError("设备、内核镜像或输出校验不一致，不能比较。")
+    info = dict(device=device, checks=sum(r["checks"] for r in records), processes=len(records))
+    if not pad:
+        why = ("没有独立行距，只验证原布局。" if pad is None else
+               "推荐补量为 0，仅校验原布局。")
+        return dict(**info, direction="unresolved", verdict="未定", explanation=why,
+                    rounds=0, baseline_check_us=first["warmup"].get("0"),
+                    saved_pct=None, speedup=None, baseline_us=None, candidate_us=None)
+    if len({r["seed"] for r in records}) != 3:
+        raise ValueError("三个进程必须使用独立输入种子。")
+    groups = []
+    for r in records:
+        events = r["events"]
+        if (len(events) != 8 or sum(e["order"] == [0,pad] for e in events) != 4 or
+                sum(e["order"] == [pad,0] for e in events) != 4):
+            raise ValueError("每个进程需要八轮正逆平衡的配对计时。")
+        groups.append([(_times(e["us"]["0"]), _times(e["us"][str(pad)])) for e in events])
+    stats = _timing(groups)
+    pairs = [pair for group in groups for pair in group]
+    direction = stats["direction"]
+    return dict(**info, **stats, rounds=len(pairs),
+                verdict={"faster":"加速","slower":"减速","unresolved":"未定"}[direction],
+                baseline_us=median(a for a,b in pairs), candidate_us=median(b for a,b in pairs),
+                saved_us=median(a-b for a,b in pairs), saved_pct=median(100*(1-b/a) for a,b in pairs),
+                speedup=median(a/b for a,b in pairs),
+                explanation="三个进程未全部通过同向轮数和时间差门槛。" if direction=="unresolved"
+                else "三个进程均满足同向轮数和时间差门槛。")
 
 
-def _positive(value):
-    if type(value) not in (int, float) or not isfinite(value) or value <= 0:
-        raise ValueError("Expected a positive finite timing value")
-    return value
-
-
-def _fixture_matches(frozen, fixture, target):
-    canonical, slug, case, source, recommendation = target
-    rows = [row for row in frozen["rows"] if (row["slug"], row["case"]) == (slug, case)]
-    if len(rows) != 1:
-        raise ValueError("The frozen plan has no unique matching case")
-    row = rows[0]
-    if (row["source"] != source or row["p"] != recommendation.p
-            or row["operator"].removeprefix("Rodinia ") != recommendation.operator):
-        raise ValueError("The frozen plan differs from the current preset")
-    if (frozen["cache_preparation"] != ["primed"]
-            or (frozen["processes"], frozen["rounds"], frozen["samples_per_round_and_mode"]) != PROTOCOL):
-        raise ValueError("The frozen plan uses a different measurement protocol")
-
-    pads = [0, row["p"]] if row["p"] else [0]
-    if set(fixture) != {str(p) for p in pads}:
-        raise ValueError("Unexpected layouts in the selected source case")
-    for pad in pads:
-        buffers = fixture[str(pad)]["buffers"]
-        for layout in recommendation.layouts:
-            shape, dtype = buffers[layout.operand.lower()]
-            want_dtype = "int32" if canonical == "pathfinder" else "float32"
-            if (len(shape) < 2 or prod(shape[:-1]) != layout.rows
-                    or shape[-1] != layout.logical_width + pad or dtype != want_dtype):
-                raise ValueError("The selected physical shape differs from the fixed preset")
-        if slug == "bfs":
-            nodes, node_dtype = buffers["nodes"]
-            edges, edge_dtype = buffers["edges"]
-            if nodes != [65536, 2] or len(edges) != 1 or node_dtype != "int32" or edge_dtype != "int32":
-                raise ValueError("The selected CSR fixture differs from the fixed BFS case")
-    if fixture[str(row["p"])]["bytes"] - fixture["0"]["bytes"] != recommendation.extra_bytes:
-        raise ValueError("The selected footprint differs from the fixed preset")
-    return row
-
-
-def _checked_correctness(path, pads, fixture, processes):
-    expected = {
-        (process, pad, name): elements
-        for process in range(processes)
-        for pad in pads
-        for name, elements in fixture[str(pad)]["outputs"].items()
-    }
-    seen = {}
-    with path.open(encoding="utf-8-sig", newline="") as stream:
-        for entry in csv.DictReader(stream):
-            key = (int(entry["process"]), int(entry["p"]), entry["output"])
-            if entry["passed"] != "1" or key in seen:
-                raise ValueError("Incorrect or duplicated result check")
-            seen[key] = int(entry["elements"])
-    if not expected or expected != seen:
-        raise ValueError("Missing output correctness checks")
-    return len(seen)
-
-
-def _checked_sample_count(path, pads, processes, rounds, samples):
-    seen = set()
-    with path.open(encoding="utf-8-sig", newline="") as stream:
-        for entry in csv.DictReader(stream):
-            if entry["mode"] != "primed":
-                raise ValueError("A non-warm result entered the warm-only run")
-            key = tuple(int(entry[field]) for field in ("process", "round", "p", "sample"))
-            process, round_index, pad, index = key
-            if (key in seen or pad not in pads or not 0 <= process < processes
-                    or not 0 <= round_index < rounds or not 0 <= index < samples):
-                raise ValueError("Unexpected or duplicated timing sample")
-            _positive(float(entry["time_us"]))
-            seen.add(key)
-    if len(seen) != processes * rounds * len(pads) * samples:
-        raise ValueError("Missing timing samples")
-    return len(seen)
-
-
-def _read_measurement(folder, target, frozen, row, fixture):
-    canonical, slug, case, _, recommendation = target
-    p = recommendation.p
-    pads = [0, p] if p else [0]
-    path = folder / slug if case == "default" else folder / slug / case
-    result = _read_json(path / "result.json")
-    if (result["prediction_id"] != frozen["frozen_utc"] or result["prediction"] != row
-            or result["measured_pads"] != pads or set(result["preparation"]) != {"primed"}):
-        raise ValueError("Result does not belong to the frozen warm-only preset")
-    processes, rounds, samples = PROTOCOL
-    recorded_checks = _checked_correctness(path / "correctness.csv", pads, fixture, processes)
-    recorded_samples = _checked_sample_count(path / "timing_samples.csv", pads, processes, rounds, samples)
-    if result["correctness_checks"] != recorded_checks or result["timing_samples"] != recorded_samples:
-        raise ValueError("Result totals disagree with verified records")
-
-    devices = result["devices"]
-    if len(devices) != processes or {x["process"] for x in devices} != set(range(processes)):
-        raise ValueError("Unexpected number of worker devices")
-    names = {x["device"] for x in devices}
-    launches = fixture["0"]["launches"]
-    if len(names) != 1 or any(not isinstance(name, str) or not name for name in names) or any(
-        x["launches"] != launches for x in devices
-    ) or type(launches) is not int or launches < 1:
-        raise ValueError("Launch counts or device disagree across worker processes")
-
-    measured = result["preparation"]["primed"]
-    baseline = _positive(measured["p0_us"])
-    ratios = measured["process_ratios"]
-    padded, speedup, faster = measured["pad_us"], measured["paired_speedup"], measured["faster_processes"]
-    if p:
-        _positive(padded)
-        _positive(speedup)
-        if len(ratios) != processes:
-            raise ValueError("Missing paired process medians")
-        ratios = [_positive(value) for value in ratios]
-        if faster != sum(value > 1 for value in ratios) or not isclose(speedup, median(ratios), rel_tol=1e-12):
-            raise ValueError("Paired status disagrees with measured ratios")
-        expected = "accepted" if faster == processes else "not_accepted"
+def measure(values, progress=lambda message: None, runner=run_process, collector=collect):
+    case, params = prepare(values, live=True)
+    progress("正在按实际启动配置计算 pad…")
+    report = analyze(params)
+    pad = report["pad"]
+    count = 3 if pad else 1
+    records = []
+    for i in range(count):
+        progress(f"正在运行真机配对 {i+1} / {count} · pad0 与 pad{pad}" if pad else
+                 "正在用原布局执行 kernel 并校验输出…")
+        rec = runner(params, pad, i)
+        if (rec.get("name") != params["preset"] or rec.get("pad") != pad
+                or rec.get("grid") != params["grid"] or rec.get("block") != params["block"]
+                or rec.get("seed") != 42001+i or not rec.get("output") or not rec.get("cubin")):
+            raise ValueError("真机返回的阶段、启动配置、种子或输出与请求不符。")
+        expected_checks = (50 if pad else 1) + int(case["has_reference"])
+        if rec.get("checks") != expected_checks or "0" not in rec.get("warmup", {}):
+            raise ValueError("实际校验次数或预热记录不完整。")
+        if case["target"] and rec.get("bases"):
+            start = rec["bases"][case["target"]]
+            if (start - params["base"]) % 4096:
+                raise ValueError("实测地址与模型基址相位不符。")
+        records.append(rec)
+    stats = summarize(pad, records)
+    if not case["target"]:
+        stats["validation"] = "原布局与该阶段的参考输出核对。"
+    elif case["has_reference"]:
+        stats["validation"] = "与未加行距参数的参考核核对输出，并检查缓冲区边界。"
     else:
-        if ratios or any(value is not None for value in (padded, speedup, faster)):
-            raise ValueError("An unpaired baseline must not have a speedup")
-        expected = "baseline_only"
-    if result["status"] != expected:
-        raise ValueError("Unexpected measurement status")
-
-    return {
-        "measurement": {
-            "preset": canonical, "operator": recommendation.operator, "case": case, "p": p,
-            "status": expected, "baseline_us": baseline, "padded_us": padded, "speedup": speedup,
-            "faster_processes": faster, "process_speedups": ratios, "launches": launches,
-        },
-        "device": names.pop(), "preparation": "primed", "processes": processes,
-        "rounds": rounds, "samples_per_round": samples, "correctness_checks": recorded_checks,
-    }
+        stats["validation"] = "已检查当前核的输出一致性和缓冲区边界。该阶段没有独立参考核。"
+    counters = collector(case, params, records[0], progress)
+    layers = explain(report, counters, stats)
+    return dict(report, measurement=stats, records=records, counters=counters, layers=layers,
+                completed_at=datetime.now(timezone.utc).isoformat())
 
 
-class LiveJobs:
-    """Serialize native subprocess jobs and expose sanitized snapshots."""
-
-    def __init__(self, research_root: Path | None, results_dir: Path):
-        self.research_root = Path(research_root).resolve() if research_root is not None else None
-        self.results_dir = Path(results_dir).resolve()
+class Jobs:
+    """Serialize GPU runs, publish progress and retain only the last few receipts."""
+    def __init__(self, run=measure):
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cuda")
+        self._run = run
         self._lock = Lock()
         self._jobs = {}
-        self._active = None
-        self._unsafe = False
 
-    def _unavailable(self):
-        if self._unsafe:
-            return "上一个测量的进程未能确认停止。请关闭残留的测量进程后重新启动工作台。"
-        if self.research_root is None:
-            return "未配置包含原生 CUDA 测量脚本的研究目录。"
-        if os.name != "nt":
-            return "当前原生 CUDA 测量脚本仅支持 Windows。"
+    def start(self, values):
+        _, params = prepare(values, live=True)
+        with self._lock:
+            if any(j["status"] == "running" for j in self._jobs.values()):
+                raise BusyError("已有真机任务在运行，请等待任务结束。")
+            if len(self._jobs) >= 8:
+                self._jobs.pop(next(iter(self._jobs)))
+            key = token_hex(12)
+            job = dict(id=key, status="running", message="准备实验…", parameters=params)
+            self._jobs[key] = job
+            self._pool.submit(self._execute, key, params)
+            return dict(job)
+
+    def _execute(self, key, params):
+        def update(**fields):
+            with self._lock:
+                self._jobs[key].update(fields)
         try:
-            for item in (RUNNER, SUITE / "plan.py", SUITE / "workloads.py", Path("run_suite.py")):
-                path = (self.research_root / item).resolve(strict=True)
-                if not path.is_file() or not path.is_relative_to(self.research_root):
-                    return "配置的研究目录不包含完整测量程序。"
-            if not _warm_only(self.research_root / "run_suite.py"):
-                return "配置的研究目录未使用仅预热测量协议。"
-            if find_spec("numpy") is None:
-                return "当前 Python 环境缺少原生测量依赖 NumPy。"
-            cuda_path = os.environ.get("CUDA_PATH")
-            if not cuda_path or not (Path(cuda_path) / "bin" / "nvrtc64_120_0.dll").is_file():
-                return "未找到原生测量所需的 CUDA 12 NVRTC。"
-        except (OSError, SyntaxError, ValueError, ImportError):
-            return "无法确认研究目录和预热测量协议。"
-        return None
+            report = self._run(params, lambda msg: update(message=msg))
+            update(status="done", result=report, message="真机实验完成，输出校验通过。")
+        except Exception as exc:
+            update(status="error", message=str(exc) or type(exc).__name__)
 
-    def capabilities(self):
+    def get(self, key):
         with self._lock:
-            reason = self._unavailable()
-            result = {"available": reason is None, "active": deepcopy(self._jobs.get(self._active))}
-            if reason is not None:
-                result["reason"] = reason
-            return result
+            return dict(self._jobs[key]) if key in self._jobs else None
 
-    def start(self, preset: str):
-        target = _preset_target(preset)
-        with self._lock:
-            if self._active is not None:
-                raise BusyError("已有一项正在运行的测量。")
-            reason = self._unavailable()
-            if reason is not None:
-                raise RuntimeError(reason)
-            ident = uuid4().hex
-            job = {
-                "id": ident, "preset": target[0], "status": "running",
-                "stage": "preflight", "message": "正在检查固定布局和测量协议。",
-            }
-            self._jobs[ident] = job
-            self._active = ident
-            if len(self._jobs) > 64:
-                del self._jobs[next(iter(self._jobs))]
-            try:
-                Thread(
-                    target=self._run, args=(ident, target),
-                    name=f"padding-job-{ident[:8]}", daemon=False,
-                ).start()
-            except RuntimeError as error:
-                self._active = None
-                del self._jobs[ident]
-                raise RuntimeError("无法启动后台测量线程。") from error
-            return deepcopy(job)
-
-    def get(self, ident):
-        with self._lock:
-            return deepcopy(self._jobs.get(ident))
-
-    def _update(self, ident, **fields):
-        with self._lock:
-            self._jobs[ident].update(fields)
-            if self._jobs[ident]["status"] != "running":
-                self._active = None
-
-    @staticmethod
-    def _terminate(process):
-        if os.name == "nt":
-            system_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
-            try:
-                stopped = subprocess.run(
-                    [str(system_root / "System32" / "taskkill.exe"), "/PID", str(process.pid), "/T", "/F"],
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
-                    creationflags=subprocess.CREATE_NO_WINDOW,
-                ).returncode == 0
-            except (OSError, subprocess.TimeoutExpired):
-                stopped = False
-            if process.poll() is None:
-                process.kill()
-        else:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-                stopped = True
-            except ProcessLookupError:
-                stopped = True
-        process.wait(timeout=10)
-        return stopped
-
-    def _command(self, args, log, timeout):
-        kwargs = ({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else
-                  {"start_new_session": True})
-        process = subprocess.Popen(
-            args, cwd=self.research_root, stdin=subprocess.DEVNULL, stdout=log,
-            stderr=subprocess.STDOUT, **kwargs,
-        )
-        try:
-            code = process.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            try:
-                stopped = self._terminate(process)
-            except (OSError, subprocess.TimeoutExpired):
-                stopped = False
-            if not stopped:
-                with self._lock:
-                    self._unsafe = True
-            raise _RunError("测量进程超过时限。请在配置的输出目录查看本次日志。")
-        if code:
-            raise _RunError(f"测量程序退出（代码 {code}）。请在配置的输出目录查看本次日志。")
-
-    def _run(self, ident, target):
-        folder = None
-        try:
-            self.results_dir.mkdir(parents=True, exist_ok=True)
-            folder = Path(mkdtemp(prefix=f"measurement-{ident}-", dir=self.results_dir))
-            with (folder / "output.log").open("ab", buffering=0) as log:
-                log.write(b"CPU layout and protocol preflight\n")
-                _, slug, case, _, _ = target
-                self._command(
-                    [sys.executable, "-E", "-B", "-u", "-c", _PREPARE,
-                     str(folder), str(self.research_root / SUITE), slug, case],
-                    log, PREPARE_TIMEOUT,
-                )
-                frozen = _read_json(folder / "prediction.json")
-                fixture = _read_json(folder / "preflight.json")
-                row = _fixture_matches(frozen, fixture, target)
-                self._update(ident, stage="measuring", message="正在本机 GPU 上运行预热配对测量。")
-                log.write(b"Native CUDA benchmark\n")
-                self._command(
-                    [sys.executable, "-B", "-u", str(self.research_root / RUNNER),
-                     "--operator", slug, "--case", case, "--out", str(folder)],
-                    log, MEASURE_TIMEOUT,
-                )
-                self._update(ident, stage="validating", message="正在核对设备、计时和输出校验。")
-                result = _read_measurement(folder, target, frozen, row, fixture)
-            self._update(ident, status="completed", stage="finished", message="本机测量完成。", **result)
-        except Exception as error:
-            if folder is not None:
-                try:
-                    with (folder / "output.log").open("a", encoding="utf-8") as log:
-                        traceback.print_exc(file=log)
-                except OSError:
-                    pass
-            message = str(error) if isinstance(error, _RunError) else (
-                "无法完成测量或验证结果。请在配置的输出目录查看本次日志。"
-            )
-            self._update(ident, status="failed", message=message)
+    def close(self):
+        self._pool.shutdown(wait=True)

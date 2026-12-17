@@ -5,10 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "padding-your-kernel"
 dynamic = ["version"]
-description = "Single-value, source-based CUDA row-padding analysis"
+description = "CUDA matrix row padding, local kernel timing and hardware counters"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
+
+[project.optional-dependencies]
+gpu = ["numpy>=1.23"]
 
 [project.urls]
 Repository = "https://github.com/RTS-SYSU/Padding_your_kernel"
@@ -17,12 +20,13 @@ Issues = "https://github.com/RTS-SYSU/Padding_your_kernel/issues"
 [project.scripts]
 padding-your-kernel = "padding_your_kernel.cli:main"
 
-[tool.setuptools.packages.find]
-where = ["src"]
-namespaces = false
+[tool.setuptools]
+packages = ["padding_your_kernel", "padding_your_kernel._core", "padding_your_kernel.datasets", "padding_your_kernel.web"]
+package-dir = {"" = "src", "padding_your_kernel.web" = "web"}
 
 [tool.setuptools.dynamic]
 version = {attr = "padding_your_kernel.__version__"}
 
 [tool.setuptools.package-data]
-"padding_your_kernel.web" = ["*.html", "*.css", "*.js"]
+"padding_your_kernel" = ["catalog.json", "THIRD_PARTY_NOTICES.txt"]
+"padding_your_kernel.web" = ["*.html", "*.css", "*.js", "*.svg"]
