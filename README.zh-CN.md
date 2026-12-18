@@ -73,7 +73,7 @@ python web/serve.py --check-data
 | GPU 计时 | Windows x64、NVIDIA GPU 与驱动、带 NVRTC 的 CUDA Toolkit。将 `CUDA_PATH` 指向 Toolkit 根目录，并在服务所在环境运行 `python -m pip install "numpy>=1.23"`。 |
 | 硬件计数 | 安装 Nsight Compute CLI，并确保账户有 GPU 性能计数器读取权限。采集失败时仍保留已通过校验的计时。 |
 
-每个程序只测量**当前选中的核函数阶段**。页面根据配对计时显示加速或减速。只有一种布局、或不同轮次证据不够一致时，结果显示“未定”。
+每个程序只测量**当前选中的核函数阶段**。配对结果表显示两种布局各自的耗时中位数、配对节时中位数和 GPU。只有一种布局时显示单次校验耗时和 GPU。下载的 JSON 保留性能判定、各进程轮数和校验记录。
 
 ## 命令行
 

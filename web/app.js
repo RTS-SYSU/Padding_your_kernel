@@ -219,32 +219,12 @@ function renderMeasurement(data) {
   const paired = m.rounds > 0;
   const table = element("table");
   const body = table.createTBody();
-  const verdict = body.insertRow();
-  verdict.id = "verdict-box";
-  verdict.dataset.direction = m.direction;
-  const text = element("strong", "", m.verdict);
-  text.id = "verdict";
-  const result = element("td");
-  result.append(text);
-  if (paired) {
-    result.append(" · " + m.speedup.toFixed(4) + "× · 节时率 " +
-      (m.saved_pct > 0 ? "+" : "") + m.saved_pct.toFixed(2) + "%");
-  } else {
-    result.append(data.pad === null ? " · 无独立行距" : " · 仅运行 pad0");
-  }
-  verdict.append(element("th", "", paired ? "pad" + data.pad + " 相对 pad0" : "性能方向"), result);
   const rows = paired ? [
     ["pad0 耗时中位数", m.baseline_us.toFixed(3) + " µs"],
     ["pad" + data.pad + " 耗时中位数", m.candidate_us.toFixed(3) + " µs"],
     ["配对节时中位数", m.saved_us.toFixed(3) + " µs"],
-    ["各进程更快轮数", m.wins.map(x => x + " / 8").join("  ·  ")],
-    ["各进程更慢轮数", m.losses.map(x => x + " / 8").join("  ·  ")],
-    ["各进程节时中位数 / µs", m.process_saved_us.map(x => x.toFixed(3)).join("  ·  ")],
   ] : [["原布局单次校验耗时", m.baseline_check_us.toFixed(3) + " µs"]];
-  rows.push(["GPU", m.device.device],
-            ["核函数", data.kernel],
-            ["启动配置", "grid " + dims(data.parameters.grid) + " · block " + dims(data.parameters.block)],
-            ["输出校验", m.checks + " 次通过"]);
+  rows.push(["GPU", m.device.device]);
   for (const [name, value] of rows) {
     const row = body.insertRow();
     row.append(element("th", "", name), element("td", "", value));

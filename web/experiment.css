@@ -38,10 +38,7 @@
 #counter-table .counter-note { white-space: normal; overflow-wrap: anywhere; font: 15px/1.55 var(--sans); }
 #counter-status[data-status="partial"], #counter-status[data-status="unavailable"] { color: #783927; }
 #layers p { margin-top: 3px; white-space: pre-line; }
-#verdict-box { background: var(--sage); color: var(--green); }
-#verdict-box > * { font: 650 17px/1.5 var(--sans); }
-#verdict-box[data-direction="slower"] { background: #f6e7d4; color: #783927; }
-#verdict-box[data-direction="unresolved"] { background: #e8e7e3; color: var(--ink); }
+#timing th { font-weight: 650; }
 .download { padding: 0; color: var(--green); border: 0; background: transparent; text-decoration: underline; cursor: pointer; }
 #measurement, #explanation { scroll-margin-top: 14px; }
 input:read-only, select:disabled { color: var(--muted); background: #f1f0ea; }

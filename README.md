@@ -75,7 +75,7 @@ python web/serve.py --check-data
 | GPU timing | Windows x64, an NVIDIA GPU and driver, CUDA Toolkit with NVRTC, `CUDA_PATH` pointing to the toolkit root, and `python -m pip install "numpy>=1.23"` in the server environment |
 | Hardware counters | Nsight Compute CLI and permission to read GPU performance counters. If collection fails, valid timings remain available. |
 
-The workbench measures **one selected kernel stage** per program. `加速` means faster, `减速` means slower, and `未定` means the paired timings are inconclusive or only one layout was run.
+The workbench measures **one selected kernel stage** per program. The results table shows both median runtimes, the median paired time saving and the GPU. A single layout shows its validation time and GPU. The JSON download retains the verdict, per-process counts and validation details.
 
 ## Command line
 
