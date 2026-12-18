@@ -73,7 +73,7 @@ def summarize(pad, records):
     if not pad:
         why = ("没有独立行距，只验证原布局。" if pad is None else
                "推荐补量为 0，仅校验原布局。")
-        return dict(**info, direction="unresolved", verdict="未定", explanation=why,
+        return dict(**info, direction=None, verdict=None, explanation=why,
                     rounds=0, baseline_check_us=first["warmup"].get("0"),
                     saved_pct=None, speedup=None, baseline_us=None, candidate_us=None)
     if len({r["seed"] for r in records}) != 3:

@@ -58,7 +58,9 @@ class TimingTests(unittest.TestCase):
         for stage in ("GEMM","bfs"):
             report = measure({"preset":stage},runner=receipt)
             m = report["measurement"]
-            self.assertEqual((m["rounds"],m["verdict"],m["speedup"]), (0,"未定",None))
+            self.assertIsNone(report["pre_run"])
+            self.assertEqual((m["rounds"], m["direction"], m["verdict"], m["speedup"]),
+                             (0, None, None, None))
 
     def test_reject_mismatched_receipt(self):
         for change in ({"pad":0},{"grid":[1,1]},{"checks":2},{"output":{}}):
@@ -131,6 +133,14 @@ class WebTests(unittest.TestCase):
         self.assertEqual(self.request("/api/run",{"preset":"MVT","code":"xxx"})[0],400)
         self.assertEqual(self.request("/api/run",{"preset":"MVT"},{"Origin":"http://example.com"})[0],403)
         self.assertEqual(self.request("/api/run",{"preset":"MVT"},{"Content-Type":"text/plain"})[0],415)
+
+    def test_pad_zero_has_no_direction(self):
+        status, report = self.request("/api/analyze", {"preset": "3DCONV"})
+        self.assertEqual(status, 200)
+        self.assertEqual(report["pad"], 0)
+        self.assertIsNone(report["pre_run"])
+        self.assertEqual(report["four_layers"]["reason"], "same_layout")
+        self.assertNotIn("未定", "".join(report["layers"]))
 
     def test_single_flight(self):
         status,job = self.request("/api/run",dict(preset="MVT", block=512, rows=3584, width=3520))

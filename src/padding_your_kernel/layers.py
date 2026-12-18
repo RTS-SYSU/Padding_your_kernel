@@ -147,16 +147,15 @@ def pre_run(report):
     Only called before measurement, with launch projections. Cache tag deficits
     can cast doubt on the trend, but cannot stand in for miss counts.
     """
+    if not report["pad"]:
+        return None  # No comparison, distinct from an inconclusive comparison.
+
     deltas = {}
 
     def result(direction, explanation):
         label = {"faster": "加速", "slower": "减速", "unresolved": "未定"}
         return dict(direction=direction, verdict=label[direction],
                     explanation=explanation, delta=deltas)
-
-    if not report["pad"]:
-        reason = "保留 pad0" if report["pad"] == 0 else "该阶段没有独立行距"
-        return result("unresolved", reason + "，没有第二种布局可供比较。")
 
     def difference(lo, hi):
         if lo == hi:

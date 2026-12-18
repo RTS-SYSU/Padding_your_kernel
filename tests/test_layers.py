@@ -142,7 +142,7 @@ class LayersTests(unittest.TestCase):
                 prepare(dict(CONFIG,conditions=bad),live=True)
         for request in (dict(preset="nn"),dict(CONFIG,max_pad=0)):
             doc = analyze(dict(request,conditions=CONDITIONS))
-            self.assertEqual(doc["pre_run"]["verdict"], "未定")
+            self.assertIsNone(doc["pre_run"])
             self.assertFalse(doc["four_layers"]["cache"]["orders"])
             self.assertFalse(doc["four_layers"]["service"]["translations"])
 

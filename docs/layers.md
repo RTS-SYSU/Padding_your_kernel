@@ -31,6 +31,8 @@ padding-your-kernel analyze MVT --rows 512 --width 512 --block 256 --conditions 
 
 ## 事前判断如何复算
 
+仅当推荐补量大于 0 时才比较两种布局。保留 pad0 或没有独立行距时，页面隐藏事前判断，报告中的 `pre_run` 为 `null`。单布局校验的 `measurement.direction` 和 `measurement.verdict` 也为 `null`。
+
 `pre_run` 在启动真机实验之前生成，保存方向、中文结论、理由与差值区间。它只估计目标访存工作量所支持的耗时方向。假设这部分访存主导耗时，各项单位代价固定且为正，其他开销不变。实际并发、延迟隐藏、缓存替换和其他数组的流量都可能改变结果。`measurement` 继续使用独立配对计时判定快慢。实测不会改写事前判断。
 
 1. `pre_run.delta` 取候选减 pad0。将目标读写逐指令的 32 B 和 128 B 触及次数分别比较，精确差值 d 记为 [d, d]。只有显式给出翻译容量时才加入第四层的 `miss_delta`。虚拟窗口数不代表缺失次数。

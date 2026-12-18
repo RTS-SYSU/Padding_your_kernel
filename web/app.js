@@ -253,16 +253,19 @@ function render(data) {
   setText("#pad-value", data.pad ?? "不适用");
   $("#pad-unit").hidden = data.pad === null;
   $("#pad-result").classList.toggle("limited", data.pad === null);
-  // A running Python process may still serve the previous API with the new assets.
-  setText("#prior-verdict", data.pre_run?.verdict ?? "未加载");
-  setText("#prior-reason", data.pre_run?.explanation ?? "请重启本地服务以加载事前判断。");
+  // Older servers can still send an unresolved verdict for a single layout.
+  const compare = data.pad > 0;
+  $("#pad-prior").hidden = $("#prior-reason").hidden = !compare;
+  setText("#prior-verdict", compare ? (data.pre_run?.verdict ?? "未加载") : "");
+  setText("#prior-reason", compare ? (data.pre_run?.explanation ?? "请重启本地服务以加载事前判断。") : "");
   const m = data.measurement;
-  const showRatio = m?.rounds > 0 && Number.isFinite(m.speedup) && m.speedup > 0;
+  const showRatio = compare && m?.rounds > 0 && Number.isFinite(m.speedup) && m.speedup > 0;
   const badge = $("#pad-speedup");
   badge.hidden = !showRatio;
   badge.textContent = "";
   const bar = $("#pad-result");
-  bar.dataset.direction = showRatio ? m.direction : (data.pre_run?.direction ?? "");
+  const priorDirection = compare ? data.pre_run?.direction : null;
+  bar.dataset.direction = showRatio ? m.direction : (priorDirection ?? "");
   if (showRatio) {
     const ratio = m.speedup.toFixed(4) + "×";
     badge.textContent = m.direction === "faster"

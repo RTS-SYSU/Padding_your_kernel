@@ -28,7 +28,7 @@ Open [the local workbench](http://127.0.0.1:8765/). The interface is in Chinese.
 
 | Control | What it does |
 | --- | --- |
-| **计算补量** | Shows the padding and a conditional estimate relative to pad0 (加速 for faster, 减速 for slower, 未定 for unresolved). `0` keeps the original layout. `不适用` means the stage has no adjustable row stride. |
+| **计算补量** | Shows the padding. Only positive padding gets a conditional estimate relative to pad0 (加速 for faster, 减速 for slower, 未定 for unresolved). `0` keeps the original layout. `不适用` means the stage has no adjustable row stride. |
 | **启动真机实验** | Keeps the pre-run estimate visible, checks GPU results and shows a separate measured speedup for different layouts. The report covers memory requests, cache reuse, execution stalls and DRAM traffic. |
 | **下载实验记录** | Saves the configuration, output checks, measurements and counters. The server retains the last eight jobs in memory until exit. |
 

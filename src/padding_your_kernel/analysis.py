@@ -210,8 +210,7 @@ def _baseline_layers(case, m, geometry, score, peak):
         f"目标 {m.name}，保留 pad0。" + "".join(first) + f"虚拟桶集中度 D 为 {score}。",
         q + "".join(second) + "独立区间数不能直接换算为缓存缺失。",
         _path(case) + "仅有一种布局，无法比较执行等待与发射变化。",
-        f"目标触及 {geometry['virtual_4k'][0]:,} 个虚拟 4 KiB 窗口，未增加存储。"
-        "没有行距对照，地址翻译影响未定。",
+        f"目标触及 {geometry['virtual_4k'][0]:,} 个虚拟 4 KiB 窗口，未增加存储。",
     ]
 
 
