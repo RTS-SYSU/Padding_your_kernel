@@ -24,12 +24,12 @@ cd Padding_your_kernel
 python web/serve.py
 ```
 
-Open [the local workbench](http://127.0.0.1:8765/). The interface is in Chinese. For a first example, choose **MVT**, keep the default 4096 × 4096 matrix, grid 16 and block 256, and click **计算补量**. The result is **64 elements per row**. A recommendation alone does not predict a speedup.
+Open [the local workbench](http://127.0.0.1:8765/). The interface is in Chinese. For a first example, choose **MVT**, keep the default 4096 × 4096 matrix, grid 16 and block 256, and click **计算补量**. The result is **64 elements per row**. The pre-run estimate is **未定** (unresolved). All seven access metrics tie with pad0, and the lower address concentration alone gives no timing direction.
 
 | Control | What it does |
 | --- | --- |
-| **计算补量** | Calculates the padding. `0` keeps the original layout. `不适用` means the stage has no adjustable row stride. |
-| **启动真机实验** | Checks results on the GPU and compares timings when the layouts differ. The report covers memory requests, cache reuse, execution stalls and DRAM traffic. |
+| **计算补量** | Shows the padding and a conditional estimate relative to pad0 (加速 for faster, 减速 for slower, 未定 for unresolved). `0` keeps the original layout. `不适用` means the stage has no adjustable row stride. |
+| **启动真机实验** | Keeps the pre-run estimate visible, checks GPU results and shows a separate measured speedup for different layouts. The report covers memory requests, cache reuse, execution stalls and DRAM traffic. |
 | **下载实验记录** | Saves the configuration, output checks, measurements and counters. The server retains the last eight jobs in memory until exit. |
 
 Open **四层解释条件** to set optional assumptions. **计算补量** now shows the four static explanations and lets you download them as JSON. With qualified counter captures, the report also bounds target read misses, scheduler stalls and L2 service costs separately for each capture order. These conditions never change the recommendation.

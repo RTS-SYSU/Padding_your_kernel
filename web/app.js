@@ -253,18 +253,21 @@ function render(data) {
   setText("#pad-value", data.pad ?? "不适用");
   $("#pad-unit").hidden = data.pad === null;
   $("#pad-result").classList.toggle("limited", data.pad === null);
+  // A running Python process may still serve the previous API with the new assets.
+  setText("#prior-verdict", data.pre_run?.verdict ?? "未加载");
+  setText("#prior-reason", data.pre_run?.explanation ?? "请重启本地服务以加载事前判断。");
   const m = data.measurement;
   const showRatio = m?.rounds > 0 && Number.isFinite(m.speedup) && m.speedup > 0;
   const badge = $("#pad-speedup");
   badge.hidden = !showRatio;
   badge.textContent = "";
   const bar = $("#pad-result");
-  bar.dataset.direction = showRatio ? m.direction : "";
+  bar.dataset.direction = showRatio ? m.direction : (data.pre_run?.direction ?? "");
   if (showRatio) {
     const ratio = m.speedup.toFixed(4) + "×";
     badge.textContent = m.direction === "faster"
-      ? "加速 " + ratio
-      : m.verdict + " · 加速比 " + ratio;
+      ? "实测加速 " + ratio
+      : "实测" + m.verdict + " · 加速比 " + ratio;
   }
   bar.hidden = false;
   if (data.measurement) {
@@ -305,7 +308,8 @@ async function execute(live) {
   loading(live ? "正在准备真机实验…" :
     values.conditions?.mapping ? "正在计算补量和缓存组映射…" : "正在计算补量…");
   try {
-    let result;
+    // Show the static comparison even when the user goes straight to a run.
+    render(await request("/api/analyze", values));
     if (live) {
       let job = await request("/api/run", values);
       while (job.status === "running") {
@@ -314,11 +318,8 @@ async function execute(live) {
         job = await request("/api/jobs/" + job.id);
       }
       if (job.status !== "done") throw new Error(job.message);
-      result = job.result;
-    } else {
-      result = await request("/api/analyze", values);
+      render(job.result);
     }
-    render(result);
     state.hidden = true;
     if (live) $("#pad-result").scrollIntoView({block: "start"});
   } catch (failure) {

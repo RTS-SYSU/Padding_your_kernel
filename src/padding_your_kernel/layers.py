@@ -141,6 +141,70 @@ def static_report(case, report, opts):
         report["layers"][3] += _translation_text(tr)
 
 
+def pre_run(report):
+    """Compare static demand with pad0 under fixed positive unit costs.
+
+    Only called before measurement, with launch projections. Cache tag deficits
+    can cast doubt on the trend, but cannot stand in for miss counts.
+    """
+    deltas = {}
+
+    def result(direction, explanation):
+        label = {"faster": "加速", "slower": "减速", "unresolved": "未定"}
+        return dict(direction=direction, verdict=label[direction],
+                    explanation=explanation, delta=deltas)
+
+    if not report["pad"]:
+        reason = "保留 pad0" if report["pad"] == 0 else "该阶段没有独立行距"
+        return result("unresolved", reason + "，没有第二种布局可供比较。")
+
+    def difference(lo, hi):
+        if lo == hi:
+            return ("减少" if lo < 0 else "增加") + f" {abs(lo):,} 次"
+        return f"变化范围为 [{lo:+,}, {hi:+,}] 次"
+
+    evidence = []
+    for kind, flow in report["geometry"]["flows"].items():
+        op = "读" if kind == "ld" else "写"
+        for size in ("32", "128"):
+            change = flow[size]["delta"]["touches"]
+            deltas[f"{kind}_{size}"] = [change, change]
+            if change:
+                evidence.append(f"{size} B {op}触及{difference(change, change)}")
+
+    detail = report["four_layers"]
+    for tr in detail["service"]["translations"]:
+        if "miss_delta" in tr:
+            lo, hi = tr["miss_delta"]
+            deltas["translation_misses"] = [lo, hi]
+            if lo or hi:
+                evidence.append("模型中的翻译缺失" + difference(lo, hi))
+
+    if not evidence:
+        v = report["selection"]
+        if not v["improved"]:
+            return result("unresolved", f"与 pad0 相比，七项访存指标持平，D 从 {report['d0']} 降至 {v['min_excess']}。"
+                          "仅凭地址分布变化无法判断快慢。")
+        return result("unresolved", "与 pad0 相比，逐指令读写触及次数不变，现有条件不足以判断快慢。")
+
+    summary = "与 pad0 相比，" + "，".join(evidence) + "。"
+    lower, upper = zip(*deltas.values())
+    if max(upper) <= 0 and min(upper) < 0:
+        direction, opposed = "faster", "larger"
+    elif min(lower) >= 0 and max(lower) > 0:
+        direction, opposed = "slower", "smaller"
+    else:
+        return result("unresolved", summary + "指标方向冲突或差值区间不足以确定方向。")
+
+    for placement in detail["cache"]["placements"]:
+        for key in ("deficit_changes", "adjacent_changes"):
+            changes = placement[key]
+            if changes[opposed] or changes["unresolved"]:
+                return result("unresolved", summary + "缓存组容量缺口可能朝相反方向变化。")
+
+    return result(direction, summary + "假设目标访存主导耗时，各项单位代价为正且不变。")
+
+
 def _cache_order(name, cells, flows, opts, placement):
     """Total measured load sectors bound non-target sectors only with exact coverage."""
     if "ld" not in flows:

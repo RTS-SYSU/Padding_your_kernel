@@ -55,7 +55,7 @@
       </details>
       <details class="advanced" id="conditions">
         <summary>四层解释条件 <span id="condition-state"></span></summary>
-        <p>条件仅用于解释，不改变推荐的 pad。需要硬件计数的判断只在真机实验后给出。</p>
+        <p>缓存和翻译条件可影响事前判断，推荐的 pad 保持不变。需要硬件计数的判断只在真机实验后给出。</p>
         <div class="condition-groups">
           <div>
             <h3>缓存与复用</h3>
@@ -121,7 +121,9 @@
       <span>pad</span>
       <strong id="pad-value"></strong>
       <span id="pad-unit">元素 / 行</span>
+      <span id="pad-prior">事前判断 · <span id="prior-verdict"></span></span>
       <span id="pad-speedup" hidden></span>
+      <span id="prior-reason"></span>
     </p>
 
     <section class="comparison" id="measurement" aria-labelledby="measurement-title" hidden>

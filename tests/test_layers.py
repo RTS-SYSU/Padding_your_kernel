@@ -3,7 +3,7 @@ from copy import deepcopy
 import json
 import unittest
 
-from padding_your_kernel.layers import measured_report
+from padding_your_kernel.layers import measured_report, pre_run
 from padding_your_kernel.model import analyze, prepare
 
 
@@ -63,6 +63,36 @@ class LayersTests(unittest.TestCase):
         self.assertEqual(len(self.doc["layers"]),4)
         json.dumps(self.doc,allow_nan=False)
 
+    def test_pre_run_directions_are_conditional(self):
+        bicg = analyze(dict(preset="BICG", rows=4096, width=4096, grid=16, block=256))
+        self.assertEqual((bicg["pad"], bicg["pre_run"]["verdict"]), (64, "未定"))
+        self.assertIn("D 从 30 降至 0", bicg["pre_run"]["explanation"])
+        self.assertNotIn("speedup", bicg["pre_run"])
+        hotspot = analyze(dict(preset="hotspot"))["pre_run"]
+        self.assertEqual((hotspot["verdict"], hotspot["delta"]["ld_32"]), ("加速", [-6630, -6630]))
+        self.assertEqual(analyze(CONFIG)["pre_run"]["verdict"], "未定")
+        self.assertEqual(self.doc["pre_run"]["verdict"], "减速")
+        self.assertEqual(self.doc["pre_run"]["delta"]["translation_misses"], [32, 32])
+        mapping_only = analyze(dict(CONFIG, conditions={"mapping": CONDITIONS["mapping"]}))
+        self.assertEqual(mapping_only["pre_run"]["verdict"], "未定")
+
+    def test_pre_run_conflicting_or_inconclusive_evidence(self):
+        doc = deepcopy(self.doc)
+        tr, = doc["four_layers"]["service"]["translations"]
+        for interval in ([-4, 2], [0, 32], [-5, 0], [0, 0]):
+            with self.subTest(interval=interval):
+                tr["miss_delta"] = interval
+                self.assertEqual(pre_run(doc)["direction"], "unresolved")
+        tr["miss_delta"] = [-5, -1]
+        # Some cache tag deficits increase despite lower modeled translation demand.
+        self.assertIn("容量缺口", pre_run(doc)["explanation"])
+        self.assertEqual(pre_run(doc)["direction"], "unresolved")
+        doc["four_layers"]["cache"]["placements"].clear()
+        self.assertEqual(pre_run(doc)["direction"], "faster")
+        tr["miss_delta"] = [1, 2]
+        doc["geometry"]["flows"]["ld"]["32"]["delta"]["touches"] = -1000
+        self.assertEqual(pre_run(doc)["direction"], "unresolved")
+
     def test_profiles_and_static_cache_are_separate(self):
         original = deepcopy(self.doc)
         detail,layers = self.measured(capture(self.doc))
@@ -112,6 +142,7 @@ class LayersTests(unittest.TestCase):
                 prepare(dict(CONFIG,conditions=bad),live=True)
         for request in (dict(preset="nn"),dict(CONFIG,max_pad=0)):
             doc = analyze(dict(request,conditions=CONDITIONS))
+            self.assertEqual(doc["pre_run"]["verdict"], "未定")
             self.assertFalse(doc["four_layers"]["cache"]["orders"])
             self.assertFalse(doc["four_layers"]["service"]["translations"])
 

@@ -84,12 +84,13 @@ def prepare(values, *, live=False):
 def _compute(canonical):
     from .analysis import analyze
     case, params = prepare(json.loads(canonical))
-    from .layers import static_report
+    from .layers import pre_run, static_report
     result = analyze(case, params["max_pad"])
     static_report(case, result, params.get("conditions", {}))
     if len(result["layers"]) != 4:
         raise RuntimeError("四层分析不完整。")
-    return dict(**result, parameters=params, kernel=case["kernel"], target=case["target"],
+    return dict(**result, pre_run=pre_run(result), parameters=params,
+                kernel=case["kernel"], target=case["target"],
                 source=case["source"], source_sha256=case["sha256"], note=case.get("note", ""),
                 version=VERSION, capacity_kib=89)
 

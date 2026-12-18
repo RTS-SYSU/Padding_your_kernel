@@ -116,12 +116,17 @@ class WebTests(unittest.TestCase):
         self.assertEqual(len(self.request("/api/presets")[1]["presets"]),44)
         self.assertEqual(self.request("/api/analyze",{"preset":"MVT"})[1]["pad"],64)
         self.assertIn('id="download-analysis"',page)
+        self.assertIn("事前判断",page)
+        self.assertIn('id="prior-verdict"',page)
+        self.assertIn('id="pad-speedup"',page)
         status,info = self.request("/api/analyze",dict(preset="MVT",rows=512,width=512,
             conditions=dict(translation=dict(window_bytes=4096))))
         self.assertEqual(status,200)
         tr, = info["four_layers"]["service"]["translations"]
         self.assertEqual(tr["baseline"]["P_K"],256)
         self.assertIsNone(tr["candidate"]["misses"])
+        self.assertEqual(info["pre_run"]["verdict"], "未定")
+        self.assertNotIn("translation_misses", info["pre_run"]["delta"])
         self.assertEqual(self.request("/api/run",dict(preset="MVT",conditions={"code":"xxx"}))[0],400)
         self.assertEqual(self.request("/api/run",{"preset":"MVT","code":"xxx"})[0],400)
         self.assertEqual(self.request("/api/run",{"preset":"MVT"},{"Origin":"http://example.com"})[0],403)
@@ -135,6 +140,9 @@ class WebTests(unittest.TestCase):
         self.assertEqual(report["parameters"]["grid"],[7,1])
         self.assertEqual(report["pad"],24)
         self.assertEqual(report["measurement"]["verdict"],"加速")
+        self.assertEqual(report["pre_run"]["verdict"], "未定")
+        _, static = self.request("/api/analyze",report["parameters"])
+        self.assertEqual(report["pre_run"], static["pre_run"])
         self.assertEqual(report["counters"]["status"],"unavailable")
         self.assertEqual(len(report["layers"]),4)
 
