@@ -1,5 +1,7 @@
 # 数据集阶段与可用启动
 
+[四层解释与复算](layers.md)介绍可选的 `conditions` 参数、同序核验和 `four_layers` 输出。
+
 静态计算只需内置清单。真机运行前请按 [README](../README.zh-CN.md) 下载对应数据集，并执行 `python web/serve.py --check-data MVT` 或将 MVT 改为目标算子。工具读取本地文件，统一换行后校验 SHA-256，在内存中提取核函数。未通过校验的文件不会交给 NVRTC。
 
 清单中的每条记录对应一个数据集程序的**一个核函数阶段**。下表给出工作台默认值，行列表示目标分配，有些三维数据按行展开。时间只覆盖该阶段。大部分输入由工具生成，heartwall 读取源码中的点位，myocyte 读取原始初值和参数。行距参数只影响一个目标。源码路径、校验值和启动映射见 [配置清单](../src/padding_your_kernel/catalog.json) 与 [来源说明](../src/padding_your_kernel/THIRD_PARTY_NOTICES.txt)。

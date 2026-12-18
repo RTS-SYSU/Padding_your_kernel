@@ -1,7 +1,9 @@
 """Nsight Compute evidence for the whole selected kernel, separate from timing."""
 from base64 import urlsafe_b64encode
 import csv
+from decimal import Decimal
 import json
+from math import prod
 import os
 from pathlib import Path
 import re
@@ -26,6 +28,13 @@ METRICS = {
     "dram_write": (4, "DRAM 写 / B", "dram__bytes_write.sum", "byte"),
 }
 PASSES = "profiler__replayer_passes"
+# These rollups belong to the same captures as the displayed totals. Device
+# attributes and the other min/max/avg columns come from NCU's raw page.
+_CTA = {"first": "sm__ctas_launched", "total": "sm__ctas_launched_total"}
+_ATTR = ("device__attribute_multiprocessor_count",
+         "device__attribute_num_schedulers_per_multiprocessor",
+         "device__attribute_max_warps_per_scheduler")
+_NUMBER = r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)"
 
 
 def _executable():
@@ -47,17 +56,101 @@ def _executable():
 def _value(row, units, key, unit):
     raw = row.get(key) or ""
     text = raw.split(" (", 1)[0].strip()
-    if units.get(key) not in (unit, unit+"s") or not re.fullmatch(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.0+)?", text):
+    if units.get(key) not in (unit, unit+"s") or not re.fullmatch(_NUMBER+r"(?:\.0+)?", text):
         return None
     return int(text.split(".")[0].replace(",", ""))
+
+
+def _rollup(row, units, name, unit, count=None):
+    """Validate extrema and the rounded mean, inferring only a unique count."""
+    total, lo, hi = (_value(row, units, name+"."+k, unit) for k in ("sum", "min", "max"))
+    if total is None or hi is None:
+        return None
+    if count is None and lo is None:
+        return None
+    key = name+".avg"
+    if count is None or key in row:
+        raw = (row.get(key) or "").strip()
+        if units.get(key) not in (unit, unit+"s") or not re.fullmatch(_NUMBER+r"(?:\.\d+)?", raw):
+            return None
+        mean = Decimal(raw.replace(",", ""))
+        tol = Decimal("0.005")
+        if count is None:
+            if mean <= tol:
+                return None
+            lower = max(1, int((total/(mean+tol)).to_integral_value(rounding="ROUND_CEILING")))
+            if lower != int(total/(mean-tol)):
+                return None
+            count = lower
+        if abs(mean*count-total) > count*tol:
+            return None
+    if lo is None:
+        if name+".min" in row or not hi <= total <= count*hi:
+            return None
+    elif not (lo <= hi and hi+(count-1)*lo <= total <= lo+(count-1)*hi):
+        return None
+    return total, lo, hi, count
+
+
+def _details(row, units, cell, sm, schedulers, capacity, grid):
+    """Extend only this single-pass cell. Missing rollups leave totals intact."""
+    def roll(key, count=None):
+        _, _, metric, unit = METRICS[key]
+        return _rollup(row, units, metric.removesuffix(".sum"), unit, count)
+
+    # Small or zero miss totals may not uniquely identify the instance count.
+    # A complete read rollup can establish it for both counters, and vice versa.
+    reads, misses = roll("l2_read"), roll("l2_miss")
+    if reads or misses:
+        count = (reads or misses)[3]
+        misses = roll("l2_miss", count)
+        reads = roll("l2_read", count)
+        if misses and misses[1] is not None:
+            _, low, high, _ = misses
+            instances = dict(count=count, miss_min=low, miss_max=high)
+            if reads and reads[1] is not None:
+                instances.update(read_min=reads[1], read_max=reads[2])
+            cell["l2_instances"] = instances
+
+    if not sm:
+        return
+    cell["sm_count"] = sm
+    resources = {}
+    for key, metric in _CTA.items():
+        item = _rollup(row, units, metric, "block", sm)
+        if not item or item[0] != grid:
+            return
+        resources[key], resources[key+"_max"] = item[0], item[2]
+    cell["resources"] = resources
+    if not schedulers or not capacity:
+        return
+    n = sm*schedulers
+    active, issue = roll("active", n), roll("issue", n)
+    if not active or not issue:
+        return
+    cell["scheduler_peaks"] = dict(active_max=active[2], issue_max=issue[2],
+                                   schedulers_per_sm=schedulers, max_warps_per_scheduler=capacity)
+    for key in ("warps", "waiting"):
+        item = roll(key, n)
+        if item:
+            cell[key+"_max"] = item[2]
 
 
 def parse_csv(output, case, receipt, order):
     reader = csv.DictReader(line for line in output.splitlines() if line.startswith('"'))
     units = next(reader, {})
     rows = list(reader)
-    if len(rows) != len(order):
+    if len(rows) != len(order) or not rows or len(set(order)) != len(order):
         raise ValueError("NCU 目标核记录数与请求不符。")
+    fields = reader.fieldnames or []
+    if (len(fields) != len(set(fields)) or None in units or any(None in r for r in rows)
+            or any(row.get(k) != rows[0].get(k) for row in rows
+                   for k in ("Device","Context","Stream",*_ATTR))):
+        raise ValueError("NCU 列名重复、列数不符或同序记录的设备和流不一致。")
+    sm, schedulers, capacity = (_value(rows[0], units, key, "") for key in _ATTR)
+    expected = receipt["device"].get("multiprocessors")
+    if expected and sm is not None and sm != expected:
+        raise ValueError("NCU 设备 SM 数与真机记录不一致。")
     values = {}
     for index, (p, row) in enumerate(zip(order, rows)):
         if (row.get("ID") != str(index) or row.get("Kernel Name") != case["kernel"]
@@ -69,6 +162,8 @@ def parse_csv(output, case, receipt, order):
         counts = {key: _value(row, units, metric, unit)
                   for key, (_, _, metric, unit) in METRICS.items()}
         counts["passes"] = _value(row, units, PASSES, "pass")
+        if counts["passes"] == 1:
+            _details(row, units, counts, sm or expected, schedulers, capacity, prod(case["grid"]))
         values[str(p)] = counts
     return values
 
@@ -80,12 +175,19 @@ def _capture(program, case, params, prior, order):
     data = urlsafe_b64encode(json.dumps(payload).encode()).decode("ascii")
     # launch-skip applies after the exact name filter, excluding the same-name
     # reference kernel. The cache scrubber has a different name.
+    # Request the rollups explicitly. Some NCU builds print only the
+    # requested aggregates. These are the same counters, from the same pass.
+    metrics = [entry[2] for entry in METRICS.values()]
+    for key in ("active", "issue", "warps", "waiting", "l2_read", "l2_miss"):
+        name = METRICS[key][2].removesuffix(".sum")
+        metrics.extend(name+"."+op for op in ("min","max","avg"))
+    metrics.extend(f"{name}.{op}" for name in _CTA.values() for op in ("sum","max"))
     command = [str(program), "--config-file", "off", "--csv", "--page", "raw",
                "--print-units", "base", "--replay-mode", "kernel", "--cache-control", "none",
                "--clock-control", "none", "--kernel-name-base", "function",
                "--kernel-name", case["kernel"], "--launch-skip", str(skip),
                "--launch-count", str(len(order)), "--metrics",
-               ",".join(entry[2] for entry in METRICS.values()),
+               ",".join(metrics),
                sys.executable, "-B", "-X", "utf8", "-m", "padding_your_kernel.worker",
                "--profile", data]
     proc = subprocess.run(command, cwd=Path(__file__).resolve().parents[1],
@@ -203,7 +305,8 @@ def explain(report, counters, timing):
         expected = {"faster": "均下降", "slower": "均上升"}.get(timing["direction"])
         def change(key):
             return _trend(rows[key]["baseline"], rows[key]["candidate"])
-        if expected and expected == trend == change("waiting") == change("l1_miss"):
+        if (expected and change("issue") == "均持平" and
+                expected == trend == change("waiting") == change("l1_miss")):
             layers[2] += "整核读缺失、等待和未发射周期与计时方向一致，仅支持相关性。"
         else:
             layers[2] += "缺失、等待、未发射周期和计时未形成一致的方向证据。"

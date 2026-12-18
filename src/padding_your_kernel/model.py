@@ -9,7 +9,7 @@ from .launches import configure, describe, load_cases
 VERSION = __version__
 CATALOG = load_cases()
 NAMES = {name.lower(): name for name in CATALOG}
-INPUTS = {"preset", "rows", "width", "max_pad", "block", "grid", "base"}
+INPUTS = {"preset", "rows", "width", "max_pad", "block", "grid", "base", "conditions"}
 
 
 def presets():
@@ -72,6 +72,11 @@ def prepare(values, *, live=False):
     case = dict(configure(c, rows, width, block, grid), base=base)
     params = dict(preset=name, rows=rows, width=width, base=base, max_pad=pad,
                   block=list(case["block"]), grid=list(case["grid"]))
+    if "conditions" in values:
+        from .layers import validate_conditions
+        conditions = validate_conditions(values["conditions"])
+        if conditions:
+            params["conditions"] = conditions
     return case, params
 
 
@@ -79,7 +84,9 @@ def prepare(values, *, live=False):
 def _compute(canonical):
     from .analysis import analyze
     case, params = prepare(json.loads(canonical))
+    from .layers import static_report
     result = analyze(case, params["max_pad"])
+    static_report(case, result, params.get("conditions", {}))
     if len(result["layers"]) != 4:
         raise RuntimeError("四层分析不完整。")
     return dict(**result, parameters=params, kernel=case["kernel"], target=case["target"],

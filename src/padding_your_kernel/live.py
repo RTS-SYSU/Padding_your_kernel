@@ -11,6 +11,7 @@ import sys
 from threading import Lock
 
 from .counters import collect, explain
+from .layers import measured_report
 from .datasets import worker_env
 from .model import prepare, analyze
 
@@ -128,7 +129,9 @@ def measure(values, progress=lambda message: None, runner=run_process, collector
         stats["validation"] = "已检查当前核的输出一致性和缓冲区边界。该阶段没有独立参考核。"
     counters = collector(case, params, records[0], progress)
     layers = explain(report, counters, stats)
+    detail = measured_report(case, report, counters, stats, layers)
     return dict(report, measurement=stats, records=records, counters=counters, layers=layers,
+                four_layers=detail,
                 completed_at=datetime.now(timezone.utc).isoformat())
 
 

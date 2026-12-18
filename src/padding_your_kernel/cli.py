@@ -22,6 +22,8 @@ def main():
         cmd = commands.add_parser(action, help="static selection" if action=="analyze" else "GPU validation")
         cmd.add_argument("preset", nargs="?")
         cmd.add_argument("--config",type=Path)
+        cmd.add_argument("--conditions",type=Path,
+                         help="JSON file of explanation conditions, replacing config.conditions")
         for name in ("rows","width","max-pad"):
             cmd.add_argument("--"+name,type=int)
         cmd.add_argument("--base")
@@ -43,6 +45,9 @@ def main():
             config = json.loads(path.read_text(encoding="utf-8-sig")) if path else {}
             if not isinstance(config,dict):
                 raise ValueError("config must be an object")
+            conditions = args.pop("conditions")
+            if conditions:
+                config["conditions"] = json.loads(conditions.read_text(encoding="utf-8-sig"))
             for key in ("grid","block"):
                 if args[key] and len(args[key]) == 1:
                     args[key] = args[key][0]

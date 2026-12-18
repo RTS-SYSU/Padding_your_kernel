@@ -1,0 +1,20 @@
+{
+  "mapping": "rtx4060ti",
+  "fixed_warp_assignment": true,
+  "target_read_coverage": true,
+  "supply": {
+    "domains": 2,
+    "capacity_bytes": 131072,
+    "extra_first_hits": [
+      0,
+      0
+    ]
+  },
+  "translation": {
+    "window_bytes": 4096,
+    "capacity": 34,
+    "initial_hits": 0,
+    "order": "warp",
+    "interference": 0
+  }
+}

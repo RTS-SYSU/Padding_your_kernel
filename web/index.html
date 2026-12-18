@@ -53,6 +53,47 @@
         <p id="launch-limit"></p>
         <p>基地址用于计算补量。真机由程序分配显存，要求与模型基址同为 4 KiB 对齐。补量上限为 64 个元素。</p>
       </details>
+      <details class="advanced" id="conditions">
+        <summary>四层解释条件 <span id="condition-state"></span></summary>
+        <p>条件仅用于解释，不改变推荐的 pad。需要硬件计数的判断只在真机实验后给出。</p>
+        <div class="condition-groups">
+          <div>
+            <h3>缓存与复用</h3>
+            <label class="toggle"><input name="mapping" type="checkbox">假设采用 RTX 4060 Ti 的组映射</label>
+            <p>按给定基址逐组计算，较大矩阵可能耗时较长。</p>
+            <label class="toggle"><input name="target_read_coverage" type="checkbox">假设目标读次数及 sector 计数口径与实测一致</label>
+            <div id="supply-options" hidden>
+              <label class="toggle"><input name="supply" type="checkbox">限制初始缓存供数，额外首次命中为 0</label>
+              <div class="advanced-fields" id="supply-fields" hidden>
+                <label>缓存域数上限 <input name="domains" type="number" min="1" required></label>
+                <label>每域初态容量上限 / B <input name="capacity_bytes" type="number" min="0" required></label>
+              </div>
+            </div>
+            <h3>执行组织与等待</h3>
+            <label class="toggle"><input name="fixed_warp_assignment" type="checkbox">假设每个 warp 始终归属同一调度器</label>
+          </div>
+          <div>
+            <h3>地址翻译</h3>
+            <label class="toggle"><input name="translation" type="checkbox">分析目标读的虚拟窗口</label>
+            <p>只填窗口大小时统计地址分布。填写容量后，按每个线程块独立的全相联 LRU 模型计算缺失界。</p>
+            <div id="translation-fields" hidden>
+              <div class="advanced-fields">
+                <label>窗口大小 / B <input name="window_bytes" type="number" min="1" value="4096" required></label>
+                <label>翻译容量 / 项 <input name="capacity" type="number" min="1" placeholder="可选"></label>
+              </div>
+              <div id="translation-model" hidden>
+                <label class="toggle"><input name="cold" type="checkbox">冷启动，初始命中为 0</label>
+                <label class="toggle"><input name="warp_order" type="checkbox">同一 warp 的读按逻辑顺序服务</label>
+                <div class="advanced-fields">
+                  <label id="interference-field" hidden>相邻复用间额外窗口上限 <input name="interference" type="number" min="0" placeholder="未知"></label>
+                  <label>每块非目标窗口总数上限 <input name="external_windows" type="number" min="0" placeholder="未知"></label>
+                </div>
+                <p>上限按不同窗口数计。留空表示未知，填 0 表示假定没有这类干扰。</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </details>
       <p id="form-error" role="alert" hidden></p>
     </form>
 
@@ -81,6 +122,7 @@
       <div class="section-heading">
         <h2 id="layers-title">四层解释</h2>
         <span id="layer-context"></span>
+        <button type="button" class="download" id="download-analysis" hidden>下载静态报告</button>
       </div>
       <ol class="derivation" id="layers"></ol>
     </section>

@@ -4,6 +4,7 @@ const preset = $("#preset");
 const launch = $("#launch");
 const state = $("#run-state");
 const error = $("#form-error");
+const conditions = $("#conditions");
 const boot = JSON.parse($("#bootstrap").textContent);
 const field = (name) => form.elements.namedItem(name);
 const dims = (pair) => pair[1] === 1 ? String(pair[0]) : pair.join(" × ");
@@ -112,6 +113,53 @@ function applyLaunch() {
   }
 }
 
+function syncConditions() {
+  // Hidden numerical fields must neither block validation nor leak old values.
+  function show(selector, enabled) {
+    const group = $(selector);
+    group.hidden = !enabled;
+    for (const input of group.querySelectorAll("input")) input.disabled = !enabled;
+  }
+  const target = Boolean(boot.presets[preset.value].target);
+  const coverage = target && field("target_read_coverage").checked;
+  const translation = target && field("translation").checked;
+  const model = translation && field("capacity").value !== "";
+  show("#conditions", target);
+  show("#supply-options", coverage);
+  show("#supply-fields", coverage && field("supply").checked);
+  show("#translation-fields", translation);
+  show("#translation-model", model);
+  show("#interference-field", model && field("warp_order").checked);
+  const enabled = conditions.querySelectorAll("input:enabled:checked").length;
+  setText("#condition-state", enabled ? "· 已勾选 " + enabled + " 项" : "· 可选");
+}
+
+function assumptions() {
+  const opts = {};
+  const checked = name => !field(name).disabled && field(name).checked;
+  const number = name => field(name).valueAsNumber;
+  if (checked("mapping")) opts.mapping = "rtx4060ti";
+  if (checked("target_read_coverage")) opts.target_read_coverage = true;
+  if (checked("supply")) {
+    opts.supply = {domains: number("domains"), capacity_bytes: number("capacity_bytes"),
+                   extra_first_hits: [0, 0]};
+  }
+  if (checked("fixed_warp_assignment")) opts.fixed_warp_assignment = true;
+  if (checked("translation")) {
+    const tr = {window_bytes: number("window_bytes")};
+    if (field("capacity").value !== "") {
+      tr.capacity = number("capacity");
+      if (checked("cold")) tr.initial_hits = 0;
+      if (checked("warp_order")) tr.order = "warp";
+      for (const key of ["interference", "external_windows"]) {
+        if (!field(key).disabled && field(key).value !== "") tr[key] = number(key);
+      }
+    }
+    opts.translation = tr;
+  }
+  return opts;
+}
+
 function loadPreset(name) {
   const spec = boot.presets[name];
   const scalar = {f4: "FP32", i4: "INT32", u4: "UINT32"}[spec.dtype];
@@ -138,6 +186,14 @@ function loadPreset(name) {
   field("base").value = "0";
   field("max_pad").value = "64";
   field("base").disabled = field("max_pad").disabled = !spec.target;
+  for (const input of conditions.querySelectorAll("input")) {
+    if (input.type === "checkbox") input.checked = false;
+    else {
+      input.value = input.defaultValue;
+      input.max = Number.MAX_SAFE_INTEGER;
+    }
+  }
+  syncConditions();
   launchOptions();
 }
 
@@ -146,6 +202,8 @@ function payload() {
   const request = {preset: preset.value};
   if (spec.target) {
     for (const key of ["rows","width","max_pad","base"]) request[key] = field(key).value;
+    const opts = assumptions();
+    if (Object.keys(opts).length) request.conditions = opts;
   }
   if (spec.custom_launch) {
     request.block = field("block").value;
@@ -206,10 +264,14 @@ function render(data) {
   $("#pad-unit").hidden = data.pad === null;
   $("#pad-result").classList.toggle("limited", data.pad === null);
   $("#pad-result").hidden = false;
-  if (!data.measurement) return;
-  renderMeasurement(data);
-  renderCounters(data);
-  setText("#layer-context", data.parameters.preset + " · " + data.kernel);
+  if (data.measurement) {
+    renderMeasurement(data);
+    renderCounters(data);
+  }
+  $("#measurement").hidden = $("#counters").hidden = !data.measurement;
+  $("#download-analysis").hidden = Boolean(data.measurement);
+  setText("#layer-context", (data.measurement ? "真机实验" : "静态分析") +
+    " · " + data.parameters.preset + " · " + data.kernel);
   const items = data.layers.map((text, i) => {
     const li = element("li");
     li.append(element("h3", "", layerNames[i]), element("p", "", text));
@@ -217,7 +279,7 @@ function render(data) {
   });
   $("#layers").replaceChildren(...items);
   lastResult = data;
-  $("#measurement").hidden = $("#counters").hidden = $("#explanation").hidden = false;
+  $("#explanation").hidden = false;
 }
 
 async function request(path, data) {
@@ -237,7 +299,8 @@ async function execute(live) {
   for (const control of unlock) control.disabled = true;
   error.hidden = true;
   clearResults();
-  loading(live ? "正在准备真机实验…" : "正在计算补量…");
+  loading(live ? "正在准备真机实验…" :
+    values.conditions?.mapping ? "正在计算补量和缓存组映射…" : "正在计算补量…");
   try {
     let result;
     if (live) {
@@ -293,6 +356,7 @@ for (const name of ["block", "grid"]) {
   });
 }
 form.addEventListener("input", dirty);
+conditions.addEventListener("input", syncConditions);
 form.addEventListener("invalid", event => {
   const advanced = event.target.closest("details");
   if (advanced) advanced.open = true;
@@ -301,13 +365,16 @@ form.addEventListener("submit", event => {
   event.preventDefault();
   execute(event.submitter?.id === "run");
 });
-$("#download").addEventListener("click", () => {
-  if (!lastResult?.measurement) return;
+function downloadReport() {
+  if (!lastResult) return;
   const file = new Blob([JSON.stringify(lastResult, null, 2)], {type:"application/json"});
   const link = element("a");
   link.href = URL.createObjectURL(file);
-  link.download = lastResult.parameters.preset + "-" + Date.now() + ".json";
+  const suffix = lastResult.measurement ? "-" : "-static-";
+  link.download = lastResult.parameters.preset + suffix + Date.now() + ".json";
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-});
+}
+$("#download").addEventListener("click", downloadReport);
+$("#download-analysis").addEventListener("click", downloadReport);
 execute(false);

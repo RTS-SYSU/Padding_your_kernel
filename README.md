@@ -32,6 +32,16 @@ Open [the local workbench](http://127.0.0.1:8765/). The interface is in Chinese.
 | **启动真机实验** | Checks results on the GPU and compares timings when the layouts differ. The report covers memory requests, cache reuse, execution stalls and DRAM traffic. |
 | **下载实验记录** | Saves the configuration, output checks, measurements and counters. The server retains the last eight jobs in memory until exit. |
 
+Open **四层解释条件** to set optional assumptions. **计算补量** now shows the four static explanations and lets you download them as JSON. With qualified counter captures, the report also bounds target read misses, scheduler stalls and L2 service costs separately for each capture order. These conditions never change the recommendation.
+
+After installing the CLI, try the [example conditions](docs/mvt-conditions.json) with this small offline case.
+
+```bash
+padding-your-kernel analyze MVT --rows 512 --width 512 --block 256 --conditions docs/mvt-conditions.json
+```
+
+The example assumes an RTX 4060 Ti cache mapping and a cold, 34-entry fully associative translation domain per block. Each window spans 4 KiB. These assumptions are explicit and device dependent. To count virtual windows alone, keep only `{"translation":{"window_bytes":4096}}` in the conditions file. See the [four-layer guide](docs/layers.md) for evidence requirements and the JSON fields.
+
 ## Run on your GPU
 
 **Download the benchmark suite you need.** Benchmark source files and input data are excluded from this repository and the Python package. Open the linked revision, choose **Code → Download ZIP**, then extract and rename its top-level folder as shown below.

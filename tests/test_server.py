@@ -115,6 +115,14 @@ class WebTests(unittest.TestCase):
             self.assertEqual(self.request("/"+asset)[0],200)
         self.assertEqual(len(self.request("/api/presets")[1]["presets"]),44)
         self.assertEqual(self.request("/api/analyze",{"preset":"MVT"})[1]["pad"],64)
+        self.assertIn('id="download-analysis"',page)
+        status,info = self.request("/api/analyze",dict(preset="MVT",rows=512,width=512,
+            conditions=dict(translation=dict(window_bytes=4096))))
+        self.assertEqual(status,200)
+        tr, = info["four_layers"]["service"]["translations"]
+        self.assertEqual(tr["baseline"]["P_K"],256)
+        self.assertIsNone(tr["candidate"]["misses"])
+        self.assertEqual(self.request("/api/run",dict(preset="MVT",conditions={"code":"xxx"}))[0],400)
         self.assertEqual(self.request("/api/run",{"preset":"MVT","code":"xxx"})[0],400)
         self.assertEqual(self.request("/api/run",{"preset":"MVT"},{"Origin":"http://example.com"})[0],403)
         self.assertEqual(self.request("/api/run",{"preset":"MVT"},{"Content-Type":"text/plain"})[0],415)

@@ -30,6 +30,78 @@ class CounterTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 counters.parse_csv(invalid,self.case,self.prior,[0,64])
 
+    def _raw_pair(self, changes=None, units=None):
+        # Eight SMs, four schedulers/SM, four L2 instances. Use explicit
+        # base units, including the zero-minimum and two-decimal cases.
+        fields = {"ID":"", "Process ID":"", "Kernel Name":"", "Grid Size":"",
+                  "Block Size":"", "CC":"", "Stream":"", counters.PASSES:"pass"}
+        values = dict(zip(fields, [0,123,"mvt_kernel1","(16, 1, 1)","(256, 1, 1)","8.9",7,1]))
+        for key,value in zip(counters._ATTR, [8,4,12]):
+            fields[key],values[key] = "",value
+        for k,numbers in (("active",(320,8,12,10)),("issue",(128,3,5,4)),
+                          ("warps",(640,16,24,20)),("waiting",(255,0,10,"7.97")),
+                          ("l2_read",(400,98,102,100)),("l2_miss",(40,8,12,10))):
+            _,_,metric,unit = counters.METRICS[k]
+            for suffix,v in zip(("sum","min","max","avg"),numbers):
+                name = metric.removesuffix(".sum")+"."+suffix
+                fields[name],values[name] = unit,v
+        for metric in ("sm__ctas_launched","sm__ctas_launched_total"):
+            for suffix,value in (("sum",16),("max",2)):
+                fields[metric+"."+suffix],values[metric+"."+suffix] = "block",value
+        buf = StringIO()
+        writer = csv.DictWriter(buf, fieldnames=fields, quoting=csv.QUOTE_ALL)
+        writer.writeheader()
+        writer.writerows([fields | (units or {}), values, values | {"ID":1} | (changes or {})])
+        return buf.getvalue()
+
+    def test_preserves_same_pass_peaks_and_instance_counts(self):
+        counts = counters.parse_csv(self._raw_pair(), self.case, self.prior, [0,64])
+        cell = counts["64"]
+        self.assertEqual(cell["sm_count"],8)
+        self.assertEqual(cell["resources"],dict(first=16,first_max=2,total=16,total_max=2))
+        self.assertEqual(cell["scheduler_peaks"],dict(active_max=12,issue_max=5,
+                         schedulers_per_sm=4,max_warps_per_scheduler=12))
+        self.assertEqual((cell["warps_max"],cell["waiting_max"]),(24,10))
+        self.assertEqual(cell["l2_instances"],dict(count=4,miss_min=8,miss_max=12,
+                                                    read_min=98,read_max=102))
+
+    def test_invalid_or_missing_rollups_do_not_borrow_from_another_layout(self):
+        for changes,field in (({counters.PASSES:2},"resources"),
+                              ({"sm__ctas_launched_total.sum":15},"scheduler_peaks"),
+                              ({"smsp__issue_active.max":2},"scheduler_peaks"),
+                              ({"smsp__warps_active.max":"N/A"},"warps_max"),
+                              ({"smsp__warps_issue_stalled_long_scoreboard_pipe_l1tex.avg":8},
+                               "waiting_max"),
+                              ({"lts__t_sectors_srcunit_tex_op_read_lookup_miss.max":4},
+                               "l2_instances")):
+            with self.subTest(changes=changes):
+                pair = counters.parse_csv(self._raw_pair(changes),self.case,self.prior,[64,0])
+                self.assertIn(field,pair["64"])
+                self.assertNotIn(field,pair["0"])
+                self.assertEqual(pair["0"]["waiting"],255)
+        raw = self._raw_pair(units={"smsp__cycles_active.max":"warp"})
+        self.assertNotIn("scheduler_peaks", counters.parse_csv(raw,self.case,self.prior,[0,64])["0"])
+
+    def test_zero_misses_require_a_separate_instance_count(self):
+        changes = {"lts__t_sectors_srcunit_tex_op_read_lookup_miss."+k:0
+                   for k in ("sum","min","max","avg")}
+        pair = counters.parse_csv(self._raw_pair(changes),self.case,self.prior,[0,64])
+        self.assertEqual(pair["64"]["l2_instances"]["count"],4)
+        self.assertEqual(pair["64"]["l2_instances"]["miss_max"],0)
+        changes["lts__t_sectors_srcunit_tex_op_read.avg"] = "N/A"
+        pair = counters.parse_csv(self._raw_pair(changes),self.case,self.prior,[0,64])
+        self.assertNotIn("l2_instances",pair["64"])
+        self.assertIn("scheduler_peaks",pair["64"])
+
+    def test_rejects_cross_device_or_stream_pairs_and_duplicate_headers(self):
+        for raw in (self._raw_pair({"Stream":8}), self._raw_pair({counters._ATTR[1]:2}),
+                    self._raw_pair().replace("smsp__cycles_active.max","smsp__cycles_active.sum")):
+            with self.assertRaises(ValueError):
+                counters.parse_csv(raw,self.case,self.prior,[0,64])
+        receipt = dict(self.prior,device=dict(self.prior["device"],multiprocessors=12))
+        with self.assertRaises(ValueError):
+            counters.parse_csv(self._raw_pair(),self.case,receipt,[0,64])
+
     def collect(self, capture):
         with patch.object(counters,"_executable",return_value="ncu"), \
                 patch.object(counters,"_capture",side_effect=capture):
