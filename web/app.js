@@ -114,17 +114,22 @@ function applyLaunch() {
 }
 
 function syncConditions() {
-  // Hidden numerical fields must neither block validation nor leak old values.
+  // Hidden fields must neither block validation nor leak old values.
   function show(selector, enabled) {
     const group = $(selector);
     group.hidden = !enabled;
-    for (const input of group.querySelectorAll("input")) input.disabled = !enabled;
+    for (const input of group.querySelectorAll("input, select")) input.disabled = !enabled;
   }
   const target = Boolean(boot.presets[preset.value].target);
+  const mapping = target && field("mapping").checked;
+  const modulo = field("indexing").value === "modulo";
   const coverage = target && field("target_read_coverage").checked;
   const translation = target && field("translation").checked;
   const model = translation && field("capacity").value !== "";
   show("#conditions", target);
+  show("#mapping-options", mapping);
+  show("#mapping-xor", mapping && !modulo);
+  show("#mapping-modulo", mapping && modulo);
   show("#supply-options", coverage);
   show("#supply-fields", coverage && field("supply").checked);
   show("#translation-fields", translation);
@@ -138,7 +143,11 @@ function assumptions() {
   const opts = {};
   const checked = name => !field(name).disabled && field(name).checked;
   const number = name => field(name).valueAsNumber;
-  if (checked("mapping")) opts.mapping = "rtx4060ti";
+  if (checked("mapping")) {
+    opts.mapping = field("indexing").value === "modulo"
+      ? {indexing: "modulo", groups: number("groups"), ways: number("ways"), line_bytes: number("line_bytes")}
+      : "l1_xor_256x4_128b";
+  }
   if (checked("target_read_coverage")) opts.target_read_coverage = true;
   if (checked("supply")) {
     opts.supply = {domains: number("domains"), capacity_bytes: number("capacity_bytes"),
@@ -186,6 +195,7 @@ function loadPreset(name) {
   field("base").value = "0";
   field("max_pad").value = "64";
   field("base").disabled = field("max_pad").disabled = !spec.target;
+  field("indexing").value = "l1_xor_256x4_128b";
   for (const input of conditions.querySelectorAll("input")) {
     if (input.type === "checkbox") input.checked = false;
     else {
@@ -243,7 +253,20 @@ function render(data) {
   setText("#pad-value", data.pad ?? "不适用");
   $("#pad-unit").hidden = data.pad === null;
   $("#pad-result").classList.toggle("limited", data.pad === null);
-  $("#pad-result").hidden = false;
+  const m = data.measurement;
+  const showRatio = m?.rounds > 0 && Number.isFinite(m.speedup) && m.speedup > 0;
+  const badge = $("#pad-speedup");
+  badge.hidden = !showRatio;
+  badge.textContent = "";
+  const bar = $("#pad-result");
+  bar.dataset.direction = showRatio ? m.direction : "";
+  if (showRatio) {
+    const ratio = m.speedup.toFixed(4) + "×";
+    badge.textContent = m.direction === "faster"
+      ? "加速 " + ratio
+      : m.verdict + " · 加速比 " + ratio;
+  }
+  bar.hidden = false;
   if (data.measurement) {
     renderMeasurement(data);
     renderCounters(data);

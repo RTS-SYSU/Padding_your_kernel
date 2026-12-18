@@ -36,9 +36,9 @@ class Span:
 
 
 def _unprotected(weights, ways):
-    """One resident line can protect at most four concurrently reused sectors."""
+    """Keep the heaviest line tags, irrespective of the line size."""
     slots, out = ways, 0
-    for size in (4, 3, 2, 1):
+    for size in sorted(weights, reverse=True):
         keep = min(slots, weights[size])
         out += (weights[size] - keep)*size
         slots -= keep
@@ -61,7 +61,7 @@ def interval_cover(intervals, ways):
         events[start].append((line, end))
         events[end+1].append((line, None))
     active = Counter()
-    weights = [0]*5
+    weights = Counter()
     available, charged = [], []
     result = 0
     for t in sorted(events):
@@ -185,9 +185,9 @@ def _few_stripes(sectors, mapping, thresholds):
     undergo a single permutation. A calibration window may change this
     permutation, but cannot invalidate the bound when stripes align.
     """
-    if mapping.window_bytes and mapping.window_bytes % (128*mapping.groups):
+    if mapping.window_bytes and mapping.window_bytes % (mapping.line_bytes*mapping.groups):
         return False
-    width = 4*mapping.groups
+    width = mapping.sectors_per_line*mapping.groups
     return max(sectors)//width - min(sectors)//width + 1 < min(thresholds)
 
 
@@ -218,6 +218,7 @@ def block_positions(records, side, mapping, thresholds):
     because every occurrence of that sector has the same group.
     """
     union = set()
+    sectors_per_line = mapping.sectors_per_line if mapping else None
     weights = Counter()
     shared = Counter()
     for events in records.values():
@@ -226,11 +227,11 @@ def block_positions(records, side, mapping, thresholds):
             if mapping:
                 for z in pair[side]:
                     # Include even lines with zero repeats as competitors.
-                    weights[z//4] += span.count - (z not in seen)
+                    weights[z//sectors_per_line] += span.count - (z not in seen)
             seen.update(pair[side])
         if mapping:
             for z in seen & union:
-                shared[z//4] += 1
+                shared[z//sectors_per_line] += 1
         union.update(seen)
     if not mapping:
         return len(union), None, None
@@ -264,9 +265,10 @@ def _unordered(records, side, mapping, thresholds):
     covered -= first - len(unmarked)
     upper = [0]*len(thresholds)
     if mapping and repeat and not _few_stripes(counts, mapping, thresholds):
+        sectors_per_line = mapping.sectors_per_line
         weights = Counter()
         for z, frequency in counts.items():
-            weights[z//4] += frequency-1
+            weights[z//sectors_per_line] += frequency-1
         upper = _scope_upper(weights, mapping, thresholds)
     return first, repeat, covered, 0, 0, [0]*len(thresholds), upper
 
@@ -274,11 +276,12 @@ def _unordered(records, side, mapping, thresholds):
 def _timeline(records, order, side, mapping, thresholds):
     """Expand a single warp. No issue-to-service identity is assumed."""
     bit = 1 << side
+    sectors_per_line = mapping.sectors_per_line if mapping else 128 // 32
     visits = []
     classes = defaultdict(list)
     for span, ordinal, pair in records:
         sectors = pair[side]
-        lines = {z//4 for z in sectors}
+        lines = {z//sectors_per_line for z in sectors}
         for k in range(span.count):
             issue, need = order[ordinal+k*span.stride]
             deadline = inf if need is None else need
@@ -292,7 +295,7 @@ def _timeline(records, order, side, mapping, thresholds):
     for z, members in classes.items():
         if len(members) <= 1:
             continue
-        line = z//4
+        line = z//sectors_per_line
         repeat += len(members)-1
         members.sort()
         deadlines = sorted(d for _,d,_ in members)
@@ -348,11 +351,12 @@ def _serial_runs(records, side, mapping, thresholds):
     if batches is None:
         return None
     cut = 0
+    sectors_per_line = mapping.sectors_per_line
     for sectors,count in batches:
         copies = count-1
         if not copies:
             continue
-        weights = Counter(z//4 for z in sectors)
+        weights = Counter(z//sectors_per_line for z in sectors)
         sizes = Counter()
         loads = Counter()
         for line, weight in weights.items():

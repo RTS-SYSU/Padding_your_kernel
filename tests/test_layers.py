@@ -9,7 +9,7 @@ from padding_your_kernel.model import analyze, prepare
 
 CONFIG = dict(preset="MVT", rows=512, width=512, block=256)
 CONDITIONS = dict(
-    mapping="rtx4060ti", fixed_warp_assignment=True, target_read_coverage=True,
+    mapping="l1_xor_256x4_128b", fixed_warp_assignment=True, target_read_coverage=True,
     supply=dict(domains=2,capacity_bytes=131072,extra_first_hits=[0,0]),
     translation=dict(window_bytes=4096, capacity=34, initial_hits=0, order="warp", interference=0),
 )
@@ -49,6 +49,10 @@ class LayersTests(unittest.TestCase):
     def test_static_selection_and_projection(self):
         standard = analyze(CONFIG)
         self.assertEqual(self.doc["pad"],64)
+        self.assertIn("256 组、4 路组相联、每行 128 B", self.doc["layers"][1])
+        self.assertNotIn("4060", self.doc["layers"][1])
+        _, legacy = prepare(dict(CONFIG,conditions={"mapping":"rtx4060ti"}))
+        self.assertEqual(legacy["conditions"]["mapping"], CONDITIONS["mapping"])
         self.assertEqual(standard["selection"],self.doc["selection"])
         self.assertEqual(standard["geometry"],self.doc["geometry"])
         detail = self.doc["four_layers"]
@@ -110,3 +114,31 @@ class LayersTests(unittest.TestCase):
             doc = analyze(dict(request,conditions=CONDITIONS))
             self.assertFalse(doc["four_layers"]["cache"]["orders"])
             self.assertFalse(doc["four_layers"]["service"]["translations"])
+
+    def test_custom_geometry_changes_placement_only(self):
+        for groups,ways,size in ((256,4,128),(128,8,64),(32,1,32),(64,2,256)):
+            mapping = dict(indexing="modulo",groups=groups,ways=ways,line_bytes=size)
+            with self.subTest(mapping=mapping):
+                doc = analyze(dict(CONFIG,conditions=dict(mapping=mapping)))
+                self.assertEqual(self.doc["selection"],doc["selection"])
+                self.assertEqual(self.doc["peak_bytes"],doc["peak_bytes"])
+                layout, = doc["four_layers"]["cache"]["placements"]
+                self.assertEqual(layout["mapping"]["xor_masks"],[])
+                self.assertEqual(layout["baseline"]["adjacent"]["peak_bytes"],512*size)
+                self.assertEqual(layout["equal_size_changes"]["smaller"],1024)
+                for key,value in mapping.items():
+                    self.assertEqual(layout["mapping"][key],value)
+                self.assertIn("取模",doc["layers"][1])
+        # Explicit hypothetical mapping can use any verified profile address.
+        data = capture(doc)
+        r = measured_report(self.case,doc,data,dict(self.stats,device=dict(device="other")),
+                            list(doc["layers"]))
+        self.assertEqual(r["cache"]["placements"][1]["base"],4096)
+        self.assertEqual(r["cache"]["placements"][1]["mapping"]["line_bytes"],256)
+
+    def test_reject_invalid_geometry_and_unverified_xor(self):
+        valid = dict(indexing="modulo",groups=256,ways=4,line_bytes=128)
+        for diff in (dict(groups=0),dict(ways=-1),dict(line_bytes=48),dict(groups=True),
+                     dict(indexing="xor"),dict(xor_masks=[15]),dict(ways=1.5)):
+            with self.subTest(diff=diff),self.assertRaises(ValueError):
+                prepare(dict(CONFIG,conditions=dict(mapping=valid|diff)),live=True)

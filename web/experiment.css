@@ -29,9 +29,14 @@
 .condition-groups .toggle input { flex: 0 0 16px; width: 16px; height: 16px; margin: 4px 0 0; }
 .condition-groups p { margin-left: 24px; }
 .condition-groups .advanced-fields { margin-left: 24px; }
+#mapping-modulo .advanced-fields { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+#mapping-options { margin-bottom: 6px; }
 #layer-context { overflow-wrap: anywhere; }
 #kernel-id, #layers p { overflow-wrap: anywhere; }
-#pad-result { margin-top: 8px; scroll-margin-top: 14px; }
+#pad-result { margin-top: 8px; scroll-margin-top: 14px; flex-wrap: wrap; }
+#pad-speedup { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#pad-result[data-direction="slower"] { background: #f6e7d4; color: #783927; }
+#pad-result[data-direction="unresolved"] { background: #e8e7e3; color: var(--ink); }
 #counter-table td span { display: block; }
 #counter-table td span.changed { color: var(--green); }
 #counter-table .order { color: var(--muted); font: 14px/1.65 var(--sans); }

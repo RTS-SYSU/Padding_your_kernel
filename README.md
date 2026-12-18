@@ -40,7 +40,9 @@ After installing the CLI, try the [example conditions](docs/mvt-conditions.json)
 padding-your-kernel analyze MVT --rows 512 --width 512 --block 256 --conditions docs/mvt-conditions.json
 ```
 
-The example assumes an RTX 4060 Ti cache mapping and a cold, 34-entry fully associative translation domain per block. Each window spans 4 KiB. These assumptions are explicit and device dependent. To count virtual windows alone, keep only `{"translation":{"window_bytes":4096}}` in the conditions file. See the [four-layer guide](docs/layers.md) for evidence requirements and the JSON fields.
+To analyze a different layout of cache sets, choose **自定义取模** or pass `{"mapping":{"indexing":"modulo","groups":128,"ways":8,"line_bytes":64}}`. The group is the cache line number modulo the number of sets. Line sizes must be positive multiples of 32 bytes. This changes the layer 2 analysis only.
+
+The example assumes a four-way L1 cache with 256 sets, 128-byte lines and relative XOR indexing within aligned 256 MiB windows and a cold, 34-entry fully associative translation domain per block. Each window spans 4 KiB. These assumptions are explicit and device dependent. To count virtual windows alone, keep only `{"translation":{"window_bytes":4096}}` in the conditions file. See the [four-layer guide](docs/layers.md) for evidence requirements and the JSON fields.
 
 ## Run on your GPU
 

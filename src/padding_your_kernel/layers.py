@@ -3,12 +3,28 @@ from math import prod
 
 from ._core.bounds import _integer, _difference, check
 from ._core.cache_bounds import attribution, locations, _supply
-from ._core.cache_mapping import RTX4060TI, access_mapping, masked_mapping
+from ._core.cache_mapping import CacheMap, RTX4060TI, access_mapping, masked_mapping
 from ._core.model import Matrix
 from ._core.scheduler import scheduler_report
 from ._core.service import distribution, service_report
 from ._core.translation import translation_report, masked_translation, _conditions
 from .analysis import _blocks, _rectangular, CAPACITY
+
+
+CALIBRATED_XOR = "l1_xor_256x4_128b"
+
+
+def _mapping_config(value):
+    if value in (CALIBRATED_XOR, "rtx4060ti"):
+        return CALIBRATED_XOR
+    fields = {"indexing", "groups", "ways", "line_bytes"}
+    check(isinstance(value, dict) and value.keys() == fields and value["indexing"] == "modulo",
+          "自定义缓存请指定 modulo 取模映射、组数、路数和缓存行大小。")
+    check(_integer(value["groups"],1) and _integer(value["ways"],1),
+          "缓存组数和路数必须是正整数。")
+    check(_integer(value["line_bytes"],32) and value["line_bytes"] % 32 == 0,
+          "缓存行大小必须是 32 B 的正整数倍。")
+    return dict(value)
 
 
 def validate_conditions(value):
@@ -19,7 +35,7 @@ def validate_conditions(value):
     for key in ("fixed_warp_assignment", "target_read_coverage"):
         check(type(opts.get(key, False)) is bool, key+" 需要布尔值。")
     if "mapping" in opts:
-        check(opts["mapping"] == "rtx4060ti", "未知缓存组映射。")
+        opts["mapping"] = _mapping_config(opts["mapping"])
     if "translation" in opts:
         opts["translation"] = _conditions(opts["translation"])
     if "supply" in opts:
@@ -40,14 +56,20 @@ def _projection(case, report, base, source, kind):
         args = (_rectangular(case, matrix), target, pad)
     if kind == "mapping":
         project = masked_mapping if explicit else access_mapping
-        data = project(*args, mapping=RTX4060TI, base=base)
+        cfg = report["four_layers"]["conditions"]["mapping"]
+        calibrated = cfg == CALIBRATED_XOR
+        mapping = RTX4060TI if calibrated else CacheMap(
+            groups=cfg["groups"], ways=cfg["ways"], line_bytes=cfg["line_bytes"])
+        data = project(*args, mapping=mapping, base=base)
+        data["mapping"]["indexing"] = "relative_xor" if calibrated else "modulo"
+        # The frozen selector always uses 128 B. Only compare like-sized windows.
         for i, side in enumerate(("baseline", "candidate")):
             flow = report["geometry"]["flows"]["ld"]["32"][side]
             v = data[side]
             check(v["repeat_positions"] == flow["within_warp"] and
                   v["cta_repeat_positions"] == flow["within_warp"]+flow["across_warps_in_block"] and
                   v["first_positions"]+v["repeat_positions"] == flow["touches"] and
-                  v["adjacent"]["peak_bytes"] == report["peak_bytes"][i],
+                  (mapping.line_bytes != 128 or v["adjacent"]["peak_bytes"] == report["peak_bytes"][i]),
                   "组映射与读窗口或复用位置不一致。")
     else:
         project = masked_translation if explicit else translation_report
@@ -58,7 +80,15 @@ def _projection(case, report, base, source, kind):
 def _mapping_text(p):
     e = p["equal_size_changes"]
     n = sum(e.values())
-    return (f"按 RTX 4060 Ti 相对组映射假设，在 {n:,} 个等足迹步骤中，"
+    cfg = p["mapping"]
+    mode = "相对异或" if cfg["indexing"] == "relative_xor" else "取模"
+    size = cfg["line_bytes"]
+    extra = ""
+    if size != 128:
+        a,b = (p[side]["adjacent"]["peak_bytes"] for side in ("baseline","candidate"))
+        extra = f"按 {size} B 行计算的相邻读窗口峰值为 {a:,} → {b:,} B，选值 Q 仍按 128 B 行计算。"
+    return (f"按 L1 缓存 {cfg['groups']:,} 组、{cfg['ways']:,} 路组相联、每行 {size:,} B "
+            f"的{mode}映射假设，{extra}在 {n:,} 个等足迹步骤中，"
             f"标签容量缺口变小 {e['smaller']:,} 步、变大 {e['larger']:,} 步、"
             f"未定 {e['unresolved']:,} 步。缺口不等于实测缺失。")
 
@@ -247,7 +277,8 @@ def measured_report(case, report, counters, timing, layers):
                 if not actual:
                     layers[level] += prefix+"缺少相位一致的剖析基址，仅保留静态地址结果。"
                     continue
-                if key=="mapping" and device != "GeForce RTX 4060 Ti":
+                if (key=="mapping" and opts[key] == CALIBRATED_XOR and
+                        device != "GeForce RTX 4060 Ti"):
                     layers[1] += prefix+"未核实设备与组映射匹配，仅保留静态假设。"
                     continue
                 if (key,address) not in indices:

@@ -1,5 +1,6 @@
 """Offline checks of cache and virtual translation projections on scalar inputs."""
 from collections import Counter
+from dataclasses import replace
 from itertools import permutations
 import json
 import unittest
@@ -35,6 +36,89 @@ def expanded(launch, m):
 
 
 class StaticLayersTests(unittest.TestCase):
+    def test_modulo_tag_deficits_and_peaks_from_byte_addresses(self):
+        m = Matrix("X",9,67,base=28)
+        phases = (Phase(9,(Access(m,"ld","x","t"),Access(m,"st","x","t",0,24))),
+                  Phase(7,(Access(m,"ld","x","t",0,36),)))
+        launch = Launch((9,1),(1,1),(0,9,0,1),phases)
+        for line_bytes in (32,64,96,128,256):
+            for groups,ways in ((1,1),(3,2),(7,4)):
+                mapping = CacheMap(groups,ways,line_bytes=line_bytes)
+                report = access_mapping(launch,"X",7,mapping=mapping)
+                self.assertEqual(report["mapping"]["line_bytes"],line_bytes)
+                self.assertEqual(report["mapping"]["xor_masks"],[])
+                if ways == 1:
+                    self.assertEqual(report["position_thresholds"],[2])
+                for key,pad in (("baseline",0),("candidate",7)):
+                    side = report[key]
+                    for kind,cols in (("ld",[*range(9),*range(36,43)]),("st",range(24,33))):
+                        peak = pair_peak = deficit = 0
+                        previous = set()
+                        repeats_by_line = Counter()
+                        seen = set()
+                        for col in cols:
+                            addresses = [m.base+4*(r*(m.width+pad)+col) for r in range(m.rows)]
+                            lines = {a//line_bytes for a in addresses}
+                            sectors = {a//32 for a in addresses}
+                            for sector in sectors:
+                                repeats_by_line[sector*32//line_bytes] += int(sector in seen)
+                            seen.update(sectors)
+                            peak = max(peak,len(lines))
+                            pair_peak = max(pair_peak,len(lines|previous))
+                            previous = lines
+                            counts = Counter(line%groups for line in lines)
+                            deficit += sum(max(0,n-ways) for n in counts.values())
+                        scope = side if kind=="ld" else side["stores"]
+                        self.assertEqual(scope["peak_bytes"],peak*line_bytes)
+                        self.assertEqual(scope["tag_deficit_sum"],[deficit,deficit])
+                        if kind=="ld":
+                            self.assertEqual(side["adjacent"]["peak_bytes"],pair_peak*line_bytes)
+                            sizes = Counter(line%groups for line in repeats_by_line)
+                            upper = [sum(n for line,n in repeats_by_line.items()
+                                         if sizes[line%groups]>=t) for t in report["position_thresholds"]]
+                            for field in ("position_upper","block_position_upper","cta_position_upper"):
+                                self.assertEqual(side[field],upper)
+
+    def test_direct_mapped_non_power_of_two_line_and_window(self):
+        m = Matrix("A",2,48)
+        launch = Launch((2,1),(1,1),(0,2,0,1),(Phase(1,(Access(m,"ld","x",0),)),))
+        mapping = CacheMap(groups=2,ways=1,line_bytes=96,window_bytes=960)
+        self.assertEqual(mapping.key(959),(0,1))
+        self.assertEqual(mapping.key(960),(1,0))
+        self.assertEqual(placement([0,95,96,192],mapping)["tag_deficit"],[1,1])
+        p = access_mapping(launch,"A",24,mapping=mapping)
+        example = p["equal_size_examples"]["smaller"]["baseline"]["local_overflow"]
+        self.assertEqual(example["line_addresses"],[0,192])
+        self.assertEqual(p["candidate"]["tag_deficit_sum"],[0,0])
+
+    def test_overlapping_intervals_cover_more_than_four_sectors_per_tag(self):
+        m = Matrix("A",1,128)
+        op = WarpOp(m,"ld",tuple((0,8*i) for i in range(16)))
+        blocks = [[[(0,op)]]*3]
+        # The first cut has 16 live sectors. A direct-mapped set can
+        # protect 8, 3 or 1, depending on line size. Only the serial
+        # path certifies a second independent cut.
+        overlapped = ((0,1,None),(1,4,None),(2,3,None),(None,None,None),(None,None,None))
+        serial = ((0,1,None),(1,2,None),(2,3,None),(None,None,None))
+        for line_bytes in (32,96,256):
+            for slots,cuts in ((overlapped,1),(serial,2)):
+                p = masked_mapping(m,1,blocks,mapping=CacheMap(1,1,line_bytes=line_bytes),
+                                   paths={(0,0):slots})
+                self.assertEqual(p["baseline"]["cut_lower"],cuts*(16-line_bytes//32))
+                self.assertEqual(p["baseline"]["certified_repeats"],cuts*16)
+
+    def test_line_validation_and_calibration_scope(self):
+        self.assertEqual(CacheMap(2,3,1024).line_bytes,128)
+        self.assertEqual(RTX4060TI.line_bytes,128)
+        for size in (0,-32,True,8,63,96.0):
+            with self.assertRaises(ValueError):
+                CacheMap(2,1,line_bytes=size)
+        with self.assertRaises(ValueError):
+            CacheMap(2,1,line_bytes=96,window_bytes=128)
+        for changed in (dict(groups=512),dict(ways=2),dict(line_bytes=64),dict(window_bytes=1<<27)):
+            with self.assertRaises(ValueError):
+                replace(RTX4060TI,**changed)
+
     def test_rectangular_and_explicit_masked_projections(self):
         for size in (1,2,4,8):
             m = Matrix("T",20,20,element_bytes=size,base=3*size)

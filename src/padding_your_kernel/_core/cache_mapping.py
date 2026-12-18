@@ -23,9 +23,12 @@ def _fold(high, masks):
     return code
 
 
+_RTX4060TI_XOR = (0x15, 0x3e, 0x54, 0x43, 0xe5, 0xa2, 0xb0, 0xc1, 0x38, 0x6e, 0x0b, 0xa8, 0xf1)
+
+
 @dataclass(frozen=True)
 class CacheMap:
-    """128 B line modulo groups, with optional relative XOR routing.
+    """Whole 32 B sectors per line and line index modulo groups, with optional relative XOR routing.
 
     The first XOR mask corresponds to the low bit of line // groups.
     Each slice bit is the parity of the masked group code, low bit first.
@@ -36,12 +39,22 @@ class CacheMap:
     window_bytes: int | None = None
     xor_masks: tuple[int, ...] = ()
     slice_masks: tuple[int, ...] = ()
+    line_bytes: int = 128
+
+    @property
+    def sectors_per_line(self):
+        return self.line_bytes // 32
 
     def __post_init__(self):
         if not (_integer(self.groups, 1) and _integer(self.ways, 1)):
             raise ValueError("expected positive group and way counts")
+        if not _integer(self.line_bytes, 32) or self.line_bytes % 32:
+            raise ValueError("line_bytes must be a positive multiple of 32")
+        if self.xor_masks == _RTX4060TI_XOR and (
+                self.groups, self.ways, self.line_bytes, self.window_bytes) != (256, 4, 128, 1 << 28):
+            raise ValueError("the RTX 4060 Ti calibration requires its original geometry")
         if self.window_bytes is not None and (
-                not _integer(self.window_bytes, 128) or self.window_bytes % 128):
+                not _integer(self.window_bytes, self.line_bytes) or self.window_bytes % self.line_bytes):
             raise ValueError("the alignment window must contain whole cache lines")
         for masks in (self.xor_masks, self.slice_masks):
             if not isinstance(masks, tuple) or any(
@@ -54,7 +67,7 @@ class CacheMap:
 
     def _code(self, line):
         window, offset = (0, line) if self.window_bytes is None else divmod(
-            line, self.window_bytes // 128)
+            line, self.window_bytes // self.line_bytes)
         high, group = divmod(offset, self.groups)
         if self.xor_masks:
             group ^= _fold(high, self.xor_masks)
@@ -64,7 +77,7 @@ class CacheMap:
         """Return (window, local group) for a byte address."""
         if not _integer(address):
             raise ValueError("expected a nonnegative byte address")
-        return divmod(self._code(address // 128), self.groups)
+        return divmod(self._code(address // self.line_bytes), self.groups)
 
     def slice_id(self, group):
         return sum(((group & mask).bit_count() & 1) << i
@@ -75,7 +88,7 @@ class CacheMap:
 # The group permutation between windows is unknown.
 RTX4060TI = CacheMap(
     groups=256, ways=4, window_bytes=1 << 28,
-    xor_masks=(0x15, 0x3e, 0x54, 0x43, 0xe5, 0xa2, 0xb0, 0xc1, 0x38, 0x6e, 0x0b, 0xa8, 0xf1),
+    xor_masks=_RTX4060TI_XOR,
     slice_masks=(0x55, 0xaa),
 )
 
@@ -106,7 +119,7 @@ def _bounds(counts, mapping):
 
 
 def placement(addresses, mapping=RTX4060TI, *, slice_capacity=None):
-    """Count distinct 128 B tags at byte addresses in one cache domain.
+    """Count distinct line tags at byte addresses in one cache domain.
 
     Optional slice_capacity is in equal full-line slots per slice. Across
     windows only the tag shortage is reported, without inventing slice IDs.
@@ -117,7 +130,7 @@ def placement(addresses, mapping=RTX4060TI, *, slice_capacity=None):
     for address in addresses:
         if not _integer(address):
             raise ValueError("expected nonnegative byte addresses")
-        lines.add(address // 128)
+        lines.add(address // mapping.line_bytes)
     return _line_placement(lines, mapping, slice_capacity)
 
 
@@ -166,7 +179,7 @@ def _changes(mapping):
 
 def _accumulate(scope, lines, count, mapping, capacity):
     scope["positions"] += count
-    scope["peak_bytes"] = max(scope["peak_bytes"], 128*len(lines))
+    scope["peak_bytes"] = max(scope["peak_bytes"], (mapping.line_bytes if mapping else 128)*len(lines))
     if mapping is None:
         return None
     if scope["first_cta"] is None:
@@ -210,7 +223,7 @@ def _example(block, step, pair, mapping):
         code = min((g for g,n in counts.items() if n > mapping.ways),default=None)
         if code is not None:
             w,g = divmod(code,mapping.groups)
-            addresses = sorted(128*t for t in lines if mapping._code(t)==code)
+            addresses = sorted(mapping.line_bytes*t for t in lines if mapping._code(t)==code)
             detail["local_overflow"] = dict(window=w,group=g,lines=counts[code],
                                              line_addresses=addresses[:mapping.ways+1])
         return detail
@@ -237,6 +250,7 @@ def _settings(m, pad, baseline_pad, base, mapping, capacity):
 
 def _evaluate(blocks, base, pitches, mapping, capacity):
     """Collect static CTA placements and independent warp service-rank bounds."""
+    sectors_per_line = mapping.sectors_per_line if mapping else 128 // 32
     thresholds = [] if not mapping else [q for q in range(mapping.ways+1,mapping.ways-2,-1) if q >= 2]
     sides = [_side(p,mapping,thresholds) for p in pitches]
     adjacent = [s["adjacent"] for s in sides]
@@ -261,7 +275,7 @@ def _evaluate(blocks, base, pitches, mapping, capacity):
                 else:
                     dest = store_lines
                 for j,sectors in enumerate(pair[:2]):
-                    dest[j].update(z//4 for z in sectors)
+                    dest[j].update(z//sectors_per_line for z in sectors)
             if store_lines[0]:
                 _compare(stores,store_lines,copies*count,mapping,capacity,writes)
             if reads[0]:
@@ -325,7 +339,8 @@ def _evaluate(blocks, base, pitches, mapping, capacity):
                 if not 0 <= s["cta_position_upper"][k]-limit <= shared:
                     raise ValueError("inconsistent same-group bound for CTA-shared reads")
     description = None if mapping is None else dict(
-        groups=mapping.groups,ways=mapping.ways,window_bytes=mapping.window_bytes,
+        groups=mapping.groups, ways=mapping.ways, line_bytes=mapping.line_bytes,
+        window_bytes=mapping.window_bytes,
         xor_masks=list(mapping.xor_masks),slice_masks=list(mapping.slice_masks))
     return dict(applicable=True, base=base, mapping=description, slice_capacity=capacity,
                 position_unit="cta_step", position_thresholds=thresholds,

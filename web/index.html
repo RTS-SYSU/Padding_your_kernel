@@ -59,8 +59,27 @@
         <div class="condition-groups">
           <div>
             <h3>缓存与复用</h3>
-            <label class="toggle"><input name="mapping" type="checkbox">假设采用 RTX 4060 Ti 的组映射</label>
-            <p>按给定基址逐组计算，较大矩阵可能耗时较长。</p>
+            <label class="toggle"><input name="mapping" type="checkbox" aria-controls="mapping-options">分析 L1 缓存组映射与竞争</label>
+            <div id="mapping-options" hidden>
+              <div class="advanced-fields">
+                <label>映射方式
+                  <select name="indexing" disabled>
+                    <option value="l1_xor_256x4_128b">标定 XOR</option>
+                    <option value="modulo">自定义取模</option>
+                  </select>
+                </label>
+              </div>
+              <p id="mapping-xor">固定 256 组、4 路、每行 128 B。共 4 个分片，每片 64 组。在同一 256 MiB 对齐窗口内用异或计算相对组号。</p>
+              <div id="mapping-modulo" hidden>
+                <div class="advanced-fields">
+                  <label>组数 <input name="groups" type="number" value="256" min="1" step="1" required disabled></label>
+                  <label>路数 <input name="ways" type="number" value="4" min="1" step="1" required disabled></label>
+                  <label>行大小 / B <input name="line_bytes" type="number" value="128" min="32" step="32" required disabled></label>
+                </div>
+                <p>假设以缓存行号对组数取模得到组号。行大小须为 32 B 的正整数倍，实际硬件映射仍需核实。</p>
+              </div>
+              <p>按给定基址逐组计算，大矩阵可能耗时较长。</p>
+            </div>
             <label class="toggle"><input name="target_read_coverage" type="checkbox">假设目标读次数及 sector 计数口径与实测一致</label>
             <div id="supply-options" hidden>
               <label class="toggle"><input name="supply" type="checkbox">限制初始缓存供数，额外首次命中为 0</label>
@@ -102,6 +121,7 @@
       <span>pad</span>
       <strong id="pad-value"></strong>
       <span id="pad-unit">元素 / 行</span>
+      <span id="pad-speedup" hidden></span>
     </p>
 
     <section class="comparison" id="measurement" aria-labelledby="measurement-title" hidden>
