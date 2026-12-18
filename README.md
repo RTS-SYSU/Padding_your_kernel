@@ -30,7 +30,8 @@ Open [the local workbench](http://127.0.0.1:8765/). The interface is in Chinese.
 | --- | --- |
 | **计算补量** | Shows the padding. Only positive padding gets a conditional estimate relative to pad0 (加速 for faster, 减速 for slower, 未定 for unresolved). `0` keeps the original layout. `不适用` means the stage has no adjustable row stride. |
 | **启动真机实验** | Keeps the pre-run estimate visible, checks GPU results and shows a separate measured speedup for different layouts. The report covers memory requests, cache reuse, execution stalls and DRAM traffic. |
-| **下载实验记录** | Saves the configuration, output checks, measurements and counters. The server retains the last eight jobs in memory until exit. |
+| **仅采硬件计数** | Checks outputs and shows coverage of all 33 fields, pass counts and analysis limits for each launch. Skips paired timing. |
+| **下载实验记录** | Saves the configuration, output checks, measurements and counters. The server retains the last eight jobs in memory and stores raw counter records on disk. |
 
 Open **四层解释条件** to set optional assumptions. **计算补量** now shows the four static explanations and lets you download them as JSON. With qualified counter captures, the report also bounds target read misses, scheduler stalls and L2 service costs separately for each capture order. These conditions never change the recommendation.
 
@@ -86,10 +87,14 @@ python -m pip install ".[gpu]"
 padding-your-kernel list
 padding-your-kernel analyze --config configs/mvt.json
 padding-your-kernel check-data MVT
+padding-your-kernel profile MVT
+padding-your-kernel profile --all > coverage.json
 padding-your-kernel run MVT --rows 3584 --width 3520 --grid 7 --block 512
 ```
 
 For static analysis only, install with `python -m pip install .`. To restart on another port, use `python web/serve.py --port 0` and open the address printed in the terminal.
+
+Use `profile --all` to collect only counters for the default launch of each of the 44 stages. Use `profile MVT` with launch options for one stage. Both skip CUDA event timing. Each job saves raw CSVs, logs, commands and `counters.json` under `~/Padding_your_kernel/captures/`. Set `PYK_CAPTURE_DIR` to choose another root. A full single-pass capture may still fail checks for joint analysis, including CTA counts and equal issue cycles.
 
 ## Supported configurations
 

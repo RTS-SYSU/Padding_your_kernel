@@ -1,12 +1,14 @@
 """Nsight Compute evidence for the whole selected kernel, separate from timing."""
 from base64 import urlsafe_b64encode
 import csv
+from datetime import datetime, timezone
 from decimal import Decimal
 import json
 from math import prod
 import os
 from pathlib import Path
 import re
+from secrets import token_hex
 import shutil
 import subprocess
 import sys
@@ -37,6 +39,22 @@ _ATTR = ("device__attribute_multiprocessor_count",
 _NUMBER = r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)"
 
 
+def _requested():
+    # One manifest for the NCU command, the audit, and offline readers.
+    fields = {metric: unit for _, _, metric, unit in METRICS.values()}
+    for key in ("active", "issue", "warps", "waiting", "l2_read", "l2_miss"):
+        _, _, metric, unit = METRICS[key]
+        for op in ("min", "max", "avg"):
+            fields[metric.removesuffix(".sum")+"."+op] = unit
+    for metric in _CTA.values():
+        for op in ("sum", "max"):
+            fields[metric+"."+op] = "block"
+    return fields
+
+
+REQUESTED = _requested()
+
+
 def _executable():
     paths = []
     for exe in ("ncu.exe", "ncu.bat"):
@@ -61,6 +79,25 @@ def _value(row, units, key, unit):
     return int(text.split(".")[0].replace(",", ""))
 
 
+def _mean(row, units, key, unit):
+    raw = (row.get(key) or "").strip()
+    if units.get(key) in (unit, unit+"s") and re.fullmatch(_NUMBER+r"(?:\.\d+)?", raw):
+        return raw.replace(",", "")  # exact printed decimal, including trailing zeros
+    return None
+
+
+def _fields(row, units):
+    metrics, missing, invalid = {}, [], []
+    for key, unit in REQUESTED.items():
+        parse = _mean if key.endswith(".avg") else _value
+        value = parse(row, units, key, unit)
+        metrics[key] = value
+        if value is None:
+            absent = (row.get(key) or "").strip().lower() in ("", "n/a", "na", "not available")
+            (missing if absent else invalid).append(key)
+    return dict(metrics=metrics, missing=missing, invalid=invalid)
+
+
 def _rollup(row, units, name, unit, count=None):
     """Validate extrema and the rounded mean, inferring only a unique count."""
     total, lo, hi = (_value(row, units, name+"."+k, unit) for k in ("sum", "min", "max"))
@@ -70,10 +107,10 @@ def _rollup(row, units, name, unit, count=None):
         return None
     key = name+".avg"
     if count is None or key in row:
-        raw = (row.get(key) or "").strip()
-        if units.get(key) not in (unit, unit+"s") or not re.fullmatch(_NUMBER+r"(?:\.\d+)?", raw):
+        raw = _mean(row, units, key, unit)
+        if raw is None:
             return None
-        mean = Decimal(raw.replace(",", ""))
+        mean = Decimal(raw)
         tol = Decimal("0.005")
         if count is None:
             if mean <= tol:
@@ -159,8 +196,8 @@ def parse_csv(output, case, receipt, order):
                 or row.get("Block Size") != str((*case["block"], 1))
                 or row.get("CC") != receipt["device"]["compute_capability"]):
             raise ValueError("NCU 记录与进程、核函数、设备或启动不一致。")
-        counts = {key: _value(row, units, metric, unit)
-                  for key, (_, _, metric, unit) in METRICS.items()}
+        counts = _fields(row, units)
+        counts.update({key: counts["metrics"][metric] for key, (_, _, metric, _) in METRICS.items()})
         counts["passes"] = _value(row, units, PASSES, "pass")
         if counts["passes"] == 1:
             _details(row, units, counts, sm or expected, schedulers, capacity, prod(case["grid"]))
@@ -168,33 +205,68 @@ def parse_csv(output, case, receipt, order):
     return values
 
 
-def _capture(program, case, params, prior, order):
-    pad = prior["pad"]
+def _order_name(order):
+    return "original" if len(order) == 1 else "reverse" if order[0] else "forward"
+
+
+class _Archive:
+    """A fresh directory for each job. A disk error cannot invalidate CUDA timing."""
+    def __init__(self, preset):
+        self.path = self.error = None
+        try:
+            root = os.environ.get("PYK_CAPTURE_DIR") or Path.home() / "Padding_your_kernel" / "captures"
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            path = Path(root).resolve() / f"{stamp}-{preset}-{token_hex(5)}"
+            path.mkdir(parents=True)
+            self.path = path
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.error = f"无法创建计数目录。{exc}"
+
+    def write(self, filename, data):
+        if self.path is None:
+            return
+        try:
+            if not isinstance(data, str):
+                data = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)
+            (self.path/filename).write_text(data, encoding="utf-8", newline="")
+        except (OSError, ValueError) as exc:
+            self.error = f"未完整保存计数记录。{exc}"
+
+    def raw(self, name, output):
+        csv_lines, log = [], []
+        for line in output.splitlines():
+            (csv_lines if line.startswith('"') else log).append(line)
+        self.write(name+".log", "\n".join(log)+"\n")
+        if csv_lines:
+            self.write(name+".csv", "\n".join(csv_lines)+"\n")
+
+
+def _capture(program, case, params, prior, order, archive):
+    pad = max(order) if case["target"] else None
+    name = _order_name(order)
     skip = int(case["has_reference"] or order[0] != 0)
     payload = dict(parameters=params, pad=pad, order=order, index=0)
     data = urlsafe_b64encode(json.dumps(payload).encode()).decode("ascii")
     # launch-skip applies after the exact name filter, excluding the same-name
     # reference kernel. The cache scrubber has a different name.
-    # Request the rollups explicitly. Some NCU builds print only the
-    # requested aggregates. These are the same counters, from the same pass.
-    metrics = [entry[2] for entry in METRICS.values()]
-    for key in ("active", "issue", "warps", "waiting", "l2_read", "l2_miss"):
-        name = METRICS[key][2].removesuffix(".sum")
-        metrics.extend(name+"."+op for op in ("min","max","avg"))
-    metrics.extend(f"{name}.{op}" for name in _CTA.values() for op in ("sum","max"))
     command = [str(program), "--config-file", "off", "--csv", "--page", "raw",
                "--print-units", "base", "--replay-mode", "kernel", "--cache-control", "none",
                "--clock-control", "none", "--kernel-name-base", "function",
                "--kernel-name", case["kernel"], "--launch-skip", str(skip),
-               "--launch-count", str(len(order)), "--metrics",
-               ",".join(metrics),
+               "--launch-count", str(len(order)), "--metrics", ",".join(REQUESTED),
                sys.executable, "-B", "-X", "utf8", "-m", "padding_your_kernel.worker",
                "--profile", data]
-    proc = subprocess.run(command, cwd=Path(__file__).resolve().parents[1],
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          stdin=subprocess.DEVNULL, timeout=180, env=worker_env(),
-                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    archive.write(name+"-command.json", dict(command=command, request=payload))
+    try:
+        proc = subprocess.run(command, cwd=Path(__file__).resolve().parents[1],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              stdin=subprocess.DEVNULL, timeout=180, env=worker_env(),
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except subprocess.TimeoutExpired as exc:
+        archive.raw(name, (exc.stdout or b"").decode("utf-8-sig", errors="replace"))
+        raise RuntimeError("NCU 单次采集超过 180 秒。") from exc
     output = proc.stdout.decode("utf-8-sig", errors="replace")
+    archive.raw(name, output)
     if "ERR_NVGPUCTRPERM" in output:
         raise RuntimeError("当前账户没有 NVIDIA 硬件计数器读取权限（ERR_NVGPUCTRPERM）。")
     payloads = [s.removeprefix("PYK_PROFILE ") for s in output.splitlines() if s.startswith("PYK_PROFILE ")]
@@ -202,51 +274,108 @@ def _capture(program, case, params, prior, order):
         errors = [s for s in output.splitlines() if "ERROR" in s or "Error:" in s]
         raise RuntimeError("NCU 采集未完成。" + (" ".join(errors)[:265] or "未返回可验证的核函数记录。"))
     receipt = json.loads(payloads[0])
-    keys = ("device", "name", "seed", "grid", "block", "pad", "cubin", "original", "output")
-    if (any(receipt.get(k) != prior.get(k) for k in keys)
+    expected = dict(name=params["preset"], seed=42001, grid=params["grid"],
+                    block=params["block"], pad=pad, checks=skip+len(order), events=[])
+    if (any(k not in receipt or receipt[k] != v for k, v in expected.items())
             or list(receipt["warmup"]) != list(map(str, order))
-            or receipt["checks"] != skip + len(order) or receipt["events"]):
-        raise ValueError("采集时的设备、镜像、输入、顺序或输出与计时不一致。")
-    if prior.get("bases"):
-        bases = receipt["bases"]
-        if (prior["bases"].keys() != bases.keys() or
-                any(v <= 0 or (v - prior["bases"][k]) % 4096 for k, v in bases.items())):
-            raise ValueError("采集与计时分配的地址相位不一致。")
-    return dict(order=order, pid=receipt["pid"], cubin=receipt["cubin"], seed=receipt["seed"],
-                output=receipt["output"], bases=receipt.get("bases"), checks=receipt["checks"],
-                counts=parse_csv(output, case, receipt, order))
+            or any(v is not None for v in receipt["warmup"].values())
+            or not receipt.get("device") or not receipt.get("output") or not receipt.get("cubin")
+            or (case["has_reference"] and not receipt.get("original"))):
+        raise ValueError("采集时的算子、输入、启动顺序或输出校验与请求不符。")
+    bases = receipt.get("bases") or {}
+    if bases and (case["target"] not in bases or any(v <= 0 for v in bases.values())
+                  or (bases[case["target"]] - params["base"]) % 4096):
+        raise ValueError("采集地址与模型基址相位不一致。")
+    if prior is not None:
+        keys = ("device", "name", "seed", "grid", "block", "pad", "cubin", "original", "output")
+        if any(receipt.get(k) != prior.get(k) for k in keys):
+            raise ValueError("采集时的设备、镜像、输入或输出与基准记录不一致。")
+        previous = prior.get("bases") or {}
+        if (previous.keys() != bases.keys() or
+                any((v - previous[k]) % 4096 for k, v in bases.items())):
+            raise ValueError("采集地址与基准记录的地址相位不一致。")
+    return dict(receipt, order=order, counts=parse_csv(output, case, receipt, order))
 
 
-def collect(case, params, prior, progress):
-    pad = prior["pad"]
+def _quality(sample, grid):
+    """Numerical availability and cross-counter assumptions are separate questions."""
+    cells = list(sample["counts"].values())
+    if not cells:
+        return ["本序没有可核验的目标启动。"]
+    if any(c["passes"] != 1 for c in cells):
+        return ["未确认单趟，无法联合使用计数。"]
+    issues = []
+    if any("resources" not in c for c in cells):
+        for pad, cell in sample["counts"].items():
+            if "resources" in cell:
+                continue
+            first, total = (cell["metrics"].get(k+".sum") for k in _CTA.values())
+            if None not in (first, total) and (first != grid or total != grid):
+                issues.append(f"pad{pad} 的 CTA 首发数 {first}、累计数 {total} 与预期 {grid} 不一致。")
+            else:
+                issues.append(f"pad{pad} 的 CTA 统计或 SM 数未通过检查。")
+    elif any("scheduler_peaks" not in c or "warps_max" not in c or "waiting_max" not in c for c in cells):
+        issues.append("调度器或 warp 峰值未通过检查。")
+    if any("read_max" not in c.get("l2_instances", {}) for c in cells):
+        issues.append("无法由汇总值核实 L2 实例数和读缺失范围。")
+    if len(cells) == 2 and any(c["issue"] is None for c in cells):
+        issues.append("发射周期缺失，跳过等待与服务量联合检验。")
+    elif len(cells) == 2 and cells[0]["issue"] != cells[1]["issue"]:
+        issues.append("两种布局的发射周期不同，跳过等待与服务量联合检验。")
+    return issues
+
+
+def collect(case, params, prior, progress, *, pad=None):
+    """Use a timing receipt when available, otherwise anchor on the first profile."""
+    if prior is not None:
+        pad = prior["pad"]
     orders = [[0, pad], [pad, 0]] if pad else [[0]]
-    samples = []
-    try:
-        exe = _executable()
-        for i, order in enumerate(orders):
-            progress(f"正在采集 Nsight Compute 硬件计数 {i+1} / {len(orders)}…")
-            samples.append(_capture(exe, case, params, prior, order))
-    except Exception as exc:
-        # Keep timing. Never treat incomplete pairs or unavailable metrics as zeros.
-        message = ("NCU 单次采集超过 180 秒。" if isinstance(exc, subprocess.TimeoutExpired)
-                   else str(exc) or "NCU 采集未完成。")
-        return dict(status="unavailable", message=message, rows=[], samples=samples, single_pass=False)
-    single = all(c["passes"] == 1 for s in samples for c in s["counts"].values())
+    archive = _Archive(params["preset"])
+    samples, audit, quality = [], [], []
+    program = None
+    for i, order in enumerate(orders):
+        progress(f"正在采集 Nsight Compute 硬件计数 {i+1} / {len(orders)}…")
+        name = _order_name(order)
+        try:
+            program = program or _executable()
+            sample = _capture(program, case, params, prior, order, archive)
+            if prior is None:
+                prior = sample
+        except Exception as exc:
+            sample = dict(order=order, counts={}, error=str(exc) or "NCU 采集未完成。")
+        samples.append(sample)
+        quality.append(dict(order=name, issues=_quality(sample, prod(case["grid"]))))
+        for p in order:
+            cell = sample["counts"].get(str(p), {})
+            metrics = cell.get("metrics", {})
+            audit.append(dict(order=name, pad=p, valid=sum(v is not None for v in metrics.values()),
+                              required=len(REQUESTED), passes=cell.get("passes"),
+                              missing=cell.get("missing", list(REQUESTED)), invalid=cell.get("invalid", []),
+                              error=sample.get("error")))
+
+    single = all(a["passes"] == 1 for a in audit)
+    complete = all(a["valid"] == a["required"] for a in audit)
+    failed = not any(a["valid"] for a in audit)
     rows = []
     for key, (layer, label, metric, unit) in METRICS.items():
         def series(p):
-            return [s["counts"][str(p)][key] for s in samples]
+            return [s["counts"].get(str(p), {}).get(key) for s in samples]
         rows.append(dict(key=key, label=label, layer=layer, metric=metric, unit=unit,
                          baseline=series(0), candidate=series(pad) if pad else []))
-    partial = any(None in r["baseline"] + r["candidate"] for r in rows)
-    failed = all(v is None for r in rows for v in r["baseline"] + r["candidate"])
     note = "正序与逆序各一次" if pad else "原布局一次"
     if not single:
-        note += "，未确认单次采集，避免跨计数联合归因"
-    if partial:
-        note += "，缺失项未定"
-    return dict(status="unavailable" if failed else "partial" if partial or not single else "ok",
-                message=note, rows=rows if not failed else [], samples=samples, single_pass=single)
+        note += "，未确认全部单趟"
+    if not complete:
+        note += "，部分计数缺失或无效"
+    errors = list(dict.fromkeys(s["error"] for s in samples if "error" in s))
+    result = dict(status="unavailable" if failed else "ok" if complete and single else "partial",
+                  message="。".join([note, *errors]), rows=rows if not failed else [],
+                  samples=samples, single_pass=single, complete=complete, audit=audit, quality=quality,
+                  parameters=params, pad=pad, kernel=case["kernel"], device=(prior or {}).get("device"),
+                  archive=str(archive.path) if archive.path else None, archive_error=archive.error)
+    archive.write("counters.json", result)
+    result["archive_error"] = archive.error
+    return result
 
 
 def _trend(baseline, candidate):
@@ -290,7 +419,9 @@ def explain(report, counters, timing):
                       ("l2_miss", "L2 TEX 读缺失 sector 数"))
     layers[1] += "整核计数包含其他访存，无法单独归给目标矩阵。"
     layers[2] += line(("waiting", "长记分牌等待 warp 周期"))
-    if paired and counters["single_pass"]:
+    sources_ok = counters["single_pass"] and all(
+        "resources" in c for s in counters["samples"] for c in s["counts"].values())
+    if paired and sources_ok:
         def empty(side):
             result = []
             values = [rows[k][side] for k in ("active", "issue", "warps", "waiting")]
@@ -302,10 +433,12 @@ def explain(report, counters, timing):
             return result
         trend = _trend(empty("baseline"), empty("candidate"))
         layers[2] += f"调度器活跃但未发射的周期数{trend}。"
-        expected = {"faster": "均下降", "slower": "均上升"}.get(timing["direction"])
+        expected = {"faster": "均下降", "slower": "均上升"}.get(timing.get("direction"))
         def change(key):
             return _trend(rows[key]["baseline"], rows[key]["candidate"])
-        if (expected and change("issue") == "均持平" and
+        if "direction" not in timing:
+            layers[2] += "仅采硬件计数，未比较执行时间。"
+        elif (expected and change("issue") == "均持平" and
                 expected == trend == change("waiting") == change("l1_miss")):
             layers[2] += "整核读缺失、等待和未发射周期与计时方向一致，仅支持相关性。"
         else:
@@ -313,7 +446,7 @@ def explain(report, counters, timing):
         if change("issue") != "均持平":
             layers[2] += "发射周期数未确认恒定，不能将变化全部归为等待。"
     elif paired:
-        layers[2] += "未确认所有计数来自单次采集，保留分项观测。"
+        layers[2] += "部分启动未通过单趟或 CTA 核验，分序检查可用证据。"
     layers[3] += line(("dram_read", "DRAM 读取字节数"), ("dram_write", "DRAM 写入字节数"))
     layers[3] += "流量不能证明服务延迟或地址翻译开销。"
     return layers

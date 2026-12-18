@@ -135,15 +135,29 @@ def measure(values, progress=lambda message: None, runner=run_process, collector
                 completed_at=datetime.now(timezone.utc).isoformat())
 
 
+def profile(values, progress=lambda message: None, collector=collect):
+    """Collect counters and validate outputs without running the timing worker."""
+    case, params = prepare(values, live=True)
+    progress("正在按实际启动配置计算 pad…")
+    report = analyze(params)
+    counters = collector(case, params, None, progress, pad=report["pad"])
+    context = dict(device=counters.get("device") or {})
+    layers = explain(report, counters, context)
+    detail = measured_report(case, report, counters, context, layers)
+    return dict(report, counters=counters, layers=layers, four_layers=detail,
+                completed_at=datetime.now(timezone.utc).isoformat())
+
+
 class Jobs:
     """Serialize GPU runs, publish progress and retain only the last few receipts."""
-    def __init__(self, run=measure):
+    def __init__(self, run=measure, profiler=profile):
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cuda")
         self._run = run
+        self._profile = profiler
         self._lock = Lock()
         self._jobs = {}
 
-    def start(self, values):
+    def start(self, values, *, profile_only=False):
         _, params = prepare(values, live=True)
         with self._lock:
             if any(j["status"] == "running" for j in self._jobs.values()):
@@ -153,16 +167,18 @@ class Jobs:
             key = token_hex(12)
             job = dict(id=key, status="running", message="准备实验…", parameters=params)
             self._jobs[key] = job
-            self._pool.submit(self._execute, key, params)
+            self._pool.submit(self._execute, key, params, profile_only)
             return dict(job)
 
-    def _execute(self, key, params):
+    def _execute(self, key, params, profile_only):
         def update(**fields):
             with self._lock:
                 self._jobs[key].update(fields)
         try:
-            report = self._run(params, lambda msg: update(message=msg))
-            update(status="done", result=report, message="真机实验完成，输出校验通过。")
+            run = self._profile if profile_only else self._run
+            report = run(params, lambda msg: update(message=msg))
+            message = report["counters"]["message"] if profile_only else "真机实验完成，输出校验通过。"
+            update(status="done", result=report, message=message)
         except Exception as exc:
             update(status="error", message=str(exc) or type(exc).__name__)
 

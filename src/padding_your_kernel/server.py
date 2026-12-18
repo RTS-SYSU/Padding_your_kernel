@@ -102,7 +102,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.local():
             return self.send_json({"error":"仅允许本地同源访问。"},403)
-        if self.path not in ("/api/analyze","/api/run"):
+        if self.path not in ("/api/analyze","/api/run","/api/profile"):
             return self.send_json({"error":"未知接口。"},404)
         if self.headers.get_content_type() != "application/json":
             return self.send_json({"error":"需要 JSON 参数。"},415)
@@ -111,8 +111,9 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < length <= 8192:
                 raise ValueError("请求大小超出范围。")
             values = json.loads(self.rfile.read(length))
-            if self.path == "/api/run":
-                return self.send_json(self.server.jobs.start(values),202)
+            if self.path in ("/api/run","/api/profile"):
+                job = self.server.jobs.start(values, profile_only=self.path == "/api/profile")
+                return self.send_json(job,202)
             with self.server.analysis_lock:
                 report = analyze(values)
             self.send_json(report)

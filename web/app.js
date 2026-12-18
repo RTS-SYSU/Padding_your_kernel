@@ -38,13 +38,49 @@ function counterCell(values, paired, change = false) {
   return cell;
 }
 
+function renderAudit({audit = [], quality = [], archive, archive_error}) {
+  const area = $("#counter-audit");
+  area.replaceChildren();
+  const orders = {forward: "正序", reverse: "逆序", original: "原布局"};
+  const problems = [];
+  if (audit.length) {
+    const counts = element("p", "counter-counts");
+    counts.append(element("strong", "", "每次启动的有效字段"));
+    for (const item of audit) {
+      const name = orders[item.order] + (item.order === "original" ? "" : " pad" + item.pad);
+      const passes = item.passes == null ? "趟数未知" : item.passes + " 趟";
+      const ok = !item.error && item.valid === item.required && item.passes === 1;
+      counts.append(element("span", ok ? "" : "warning",
+        name + "　" + item.valid + "/" + item.required + " · " + passes));
+      if (item.error) problems.push(name + " · " + item.error);
+      if (item.missing?.length) problems.push(name + " 缺失字段 · " + item.missing.join("、"));
+      if (item.invalid?.length) problems.push(name + " 无效字段 · " + item.invalid.join("、"));
+    }
+    area.append(counts);
+  }
+  for (const {order, issues} of quality) {
+    for (const issue of issues) problems.push(orders[order] + " · " + issue);
+  }
+  if (problems.length) {
+    const more = element("details");
+    more.append(element("summary", "warning", "查看采集异常与分析限制（" + problems.length + " 项）"));
+    for (const reason of problems) more.append(element("p", "", reason));
+    area.append(more);
+  } else if (quality.length) {
+    area.append(element("p", "", "计数条件检查未发现异常。"));
+  }
+  if (archive) area.append(element("p", "", "本地存档 · " + archive));
+  if (archive_error) area.append(element("p", "warning", "存档异常 · " + archive_error));
+}
+
 function renderCounters(data) {
   const counters = data.counters;
   const status = counters?.status || "unavailable";
   const rows = counters?.rows || [];
   const names = {ok: "采集完成", partial: "部分可用", unavailable: "无法采集"};
-  const paired = data.measurement.rounds > 0;
+  const paired = data.pad > 0;
   const area = $("#counter-table");
+  renderAudit(counters || {});
   $("#counter-status").dataset.status = status;
   setText("#counter-status", "Nsight Compute · " + names[status]);
   const table = element("table");
@@ -273,13 +309,13 @@ function render(data) {
       : "实测" + m.verdict + " · 加速比 " + ratio;
   }
   bar.hidden = false;
-  if (data.measurement) {
-    renderMeasurement(data);
-    renderCounters(data);
-  }
-  $("#measurement").hidden = $("#counters").hidden = !data.measurement;
-  $("#download-analysis").hidden = Boolean(data.measurement);
-  setText("#layer-context", (data.measurement ? "真机实验" : "静态分析") +
+  if (m) renderMeasurement(data);
+  if (data.counters || m) renderCounters(data);
+  $("#measurement").hidden = !m;
+  $("#counters").hidden = !(data.counters || m);
+  $("#download-analysis").hidden = Boolean(m);
+  setText("#download-analysis", data.counters ? "下载计数报告" : "下载静态报告");
+  setText("#layer-context", (m ? "真机实验" : data.counters ? "仅采硬件计数" : "静态分析") +
     " · " + data.parameters.preset + " · " + data.kernel);
   const items = data.layers.map((text, i) => {
     const li = element("li");
@@ -300,7 +336,7 @@ async function request(path, data) {
   return json;
 }
 
-async function execute(live) {
+async function execute(endpoint) {
   if (busy) return;
   const values = payload();
   const unlock = Array.from(form.elements).filter(control => !control.disabled);
@@ -308,13 +344,14 @@ async function execute(live) {
   for (const control of unlock) control.disabled = true;
   error.hidden = true;
   clearResults();
-  loading(live ? "正在准备真机实验…" :
+  loading(endpoint === "/api/profile" ? "正在准备采集硬件计数，跳过配对计时…" :
+    endpoint ? "正在准备真机实验…" :
     values.conditions?.mapping ? "正在计算补量和缓存组映射…" : "正在计算补量…");
   try {
     // Show the static comparison even when the user goes straight to a run.
     render(await request("/api/analyze", values));
-    if (live) {
-      let job = await request("/api/run", values);
+    if (endpoint) {
+      let job = await request(endpoint, values);
       while (job.status === "running") {
         loading(job.message);
         await new Promise(resolve => setTimeout(resolve, 450));
@@ -324,7 +361,7 @@ async function execute(live) {
       render(job.result);
     }
     state.hidden = true;
-    if (live) $("#pad-result").scrollIntoView({block: "start"});
+    if (endpoint) $("#pad-result").scrollIntoView({block: "start"});
   } catch (failure) {
     error.textContent = failure instanceof TypeError ? "连接或结果解析失败，请检查本地服务。" : failure.message;
     error.hidden = false;
@@ -337,7 +374,7 @@ async function execute(live) {
 
 function dirty() {
   clearResults();
-  loading("参数已更改，请重新计算或启动真机实验。");
+  loading("参数已更改，请重新计算、采集计数或启动真机实验。");
   error.hidden = true;
 }
 
@@ -370,18 +407,19 @@ form.addEventListener("invalid", event => {
 }, true);
 form.addEventListener("submit", event => {
   event.preventDefault();
-  execute(event.submitter?.id === "run");
+  const action = event.submitter?.id;
+  execute(action === "profile" ? "/api/profile" : action === "run" ? "/api/run" : null);
 });
 function downloadReport() {
   if (!lastResult) return;
   const file = new Blob([JSON.stringify(lastResult, null, 2)], {type:"application/json"});
   const link = element("a");
   link.href = URL.createObjectURL(file);
-  const suffix = lastResult.measurement ? "-" : "-static-";
+  const suffix = lastResult.measurement ? "-" : lastResult.counters ? "-profile-" : "-static-";
   link.download = lastResult.parameters.preset + suffix + Date.now() + ".json";
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 $("#download").addEventListener("click", downloadReport);
 $("#download-analysis").addEventListener("click", downloadReport);
-execute(false);
+execute();

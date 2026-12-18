@@ -1,14 +1,24 @@
 """No GPU required. NCU and CUDA timing are independent evidence sources."""
 import csv
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from io import StringIO
 import unittest
 from unittest.mock import patch
-from padding_your_kernel import counters
+from padding_your_kernel import cli, counters, live
 from padding_your_kernel.model import prepare, analyze
 
 
 class CounterTests(unittest.TestCase):
     def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        env = patch.dict(os.environ, PYK_CAPTURE_DIR=directory.name)
+        env.start()
+        self.addCleanup(env.stop)
         self.case, self.params = prepare({"preset":"MVT"})
         self.prior = {"pad":64, "pid":123, "device":{"compute_capability":"8.9"}}
         buf = StringIO()
@@ -48,6 +58,9 @@ class CounterTests(unittest.TestCase):
         for metric in ("sm__ctas_launched","sm__ctas_launched_total"):
             for suffix,value in (("sum",16),("max",2)):
                 fields[metric+"."+suffix],values[metric+"."+suffix] = "block",value
+        for metric, unit in counters.REQUESTED.items():
+            fields.setdefault(metric, unit)
+            values.setdefault(metric, 0)
         buf = StringIO()
         writer = csv.DictWriter(buf, fieldnames=fields, quoting=csv.QUOTE_ALL)
         writer.writeheader()
@@ -108,14 +121,85 @@ class CounterTests(unittest.TestCase):
             return counters.collect(self.case,self.params,self.prior,lambda *_:None)
 
     def test_second_order_failure_keeps_no_misleading_pair(self):
-        result = self.collect([{"order":[0,64]}, RuntimeError("permission denied")])
-        self.assertEqual(result["status"],"unavailable")
-        self.assertFalse(result["rows"])
+        first = counters.parse_csv(self._raw_pair(), self.case, self.prior, [0,64])
+        result = self.collect([dict(order=[0,64], counts=first), RuntimeError("permission denied")])
+        self.assertEqual(result["status"],"partial")
+        self.assertEqual(result["rows"][0]["baseline"],[0, None])
+        self.assertEqual([a["valid"] for a in result["audit"]], [33,33,0,0])
         self.assertIn("permission",result["message"])
+        report = live.profile(self.params, collector=lambda *a, **kw: result)
+        orders = report["four_layers"]["scheduler"]["orders"]
+        self.assertTrue(orders[0]["available"])
+        self.assertEqual(orders[1]["reason"], "capture_failed")
+
+    def test_fields_and_analytic_eligibility_are_distinct(self):
+        def collect_pair(changes, units=None):
+            def capture(exe, case, params, prior, order, archive):
+                counts = counters.parse_csv(self._raw_pair(changes,units),case,prior,order)
+                return dict(order=order,counts=counts)
+            return self.collect(capture)
+        self.assertEqual(len(counters.REQUESTED),33)
+        maximum, avg = "smsp__cycles_active.max", "smsp__warps_active.avg"
+        result = collect_pair({avg:"N/A"}, {maximum:"warp"})
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual([r["valid"] for r in result["audit"]], [32,31,32,31])
+        self.assertEqual(result["audit"][1]["invalid"], [maximum])
+        self.assertEqual(result["audit"][1]["missing"], [avg])
+        result = collect_pair({counters.PASSES:2})
+        self.assertTrue(result["complete"])
+        self.assertFalse(result["single_pass"])
+        self.assertEqual(result["status"], "partial")
+        result = collect_pair({"sm__ctas_launched_total.sum":32})
+        self.assertEqual(result["status"], "ok")
+        self.assertIn("CTA",result["quality"][0]["issues"][0])
+        cell = result["samples"][0]["counts"]["0"]
+        self.assertEqual(cell["metrics"]["smsp__warps_issue_stalled_long_scoreboard_pipe_l1tex.avg"],"7.97")
+
+    def test_profile_no_timing_archive_and_reverse_identity(self):
+        def run(order, digest="gpu"):
+            rec = dict(self.prior, name="MVT", grid=[16,1], block=[256,1], checks=3,
+                       warmup={str(p):None for p in order}, events=[], seed=42001,
+                       cubin=digest, original="source", bases={self.case["target"]:4096}, output={"x":"ok"})
+            data = "PYK_PROFILE "+json.dumps(rec)+"\n"+self._raw_pair()
+            return SimpleNamespace(stdout=data.encode(),returncode=0)
+        for digest in ("gpu", "other"):
+            with patch.object(counters,"_executable",return_value="ncu"), \
+                    patch.object(counters.subprocess,"run",side_effect=[run([0,64]),run([64,0],digest)]) as ncu:
+                report = live.profile(self.params)
+            self.assertNotIn("measurement", report)
+            self.assertNotIn("records", report)
+            self.assertEqual(ncu.call_count,2)
+            command = ncu.call_args.args[0]
+            self.assertNotIn("--set",command)
+            self.assertIn("--profile",command)
+            self.assertEqual(command[command.index("--metrics")+1].split(","),list(counters.REQUESTED))
+            data = report["counters"]
+            self.assertEqual(data["status"], "ok" if digest=="gpu" else "partial")
+            directory = Path(data["archive"])
+            self.assertIsNone(data["archive_error"])
+            self.assertEqual(json.loads((directory/"counters.json").read_text(encoding="utf-8")), data)
+            for name in ("forward","reverse"):
+                self.assertIn("PYK_PROFILE", (directory/(name+".log")).read_text(encoding="utf-8"))
+                self.assertIn("smsp__", (directory/(name+".csv")).read_text(encoding="utf-8"))
+                self.assertTrue((directory/(name+"-command.json")).exists())
+            if digest == "gpu":
+                self.assertIn("未比较执行时间", report["layers"][2])
+                self.assertNotIn("与计时方向一致", report["layers"][2])
+
+    def test_unavailable_counters_and_failed_archive(self):
+        with patch.object(counters,"_executable",side_effect=RuntimeError("no ncu")), \
+                patch.object(Path,"mkdir",side_effect=OSError("read only")):
+            report = live.profile(self.params)
+        data = report["counters"]
+        self.assertEqual(data["status"], "unavailable")
+        self.assertIn("read only",data["archive_error"])
+        self.assertFalse(data["rows"])
+        self.assertEqual([a["error"] for a in data["audit"]], ["no ncu"]*4)
 
     def test_joint_direction_and_disagreement_are_separate(self):
-        def capture(exe, case, params, prior, order):
-            before = dict.fromkeys(counters.METRICS, 100)
+        def capture(exe, case, params, prior, order, archive):
+            before = counters.parse_csv(self._raw_pair(), case, prior, order)["0"]
+            before.update(dict.fromkeys(counters.METRICS, 100))
             before.update(passes=1, active=500, issue=100, warps=900)
             after = dict(before, waiting=75, l1_miss=50, active=450,
                          dram_read=90 if order[0] else 110)
@@ -127,13 +211,37 @@ class CounterTests(unittest.TestCase):
         self.assertIn("仅支持相关性",texts[2])
         self.assertIn("变化不一致",texts[3])
         self.assertNotIn("仅支持相关性",static["layers"][2])
+        del result["samples"][0]["counts"]["0"]["resources"]
+        self.assertNotIn("仅支持相关性",counters.explain(static,result,dict(direction="faster"))[2])
         result["single_pass"] = False
         self.assertNotIn("仅支持相关性",counters.explain(static,result,dict(direction="faster"))[2])
+
+    def test_profile_batch_uses_all_defaults_and_keeps_failures(self):
+        def fake(values, progress):
+            self.assertEqual(list(values), ["preset"])
+            if values["preset"] == "BICG":
+                raise RuntimeError("no device")
+            return dict(counters=dict(status="ok", message="done", rows=[], samples=[]))
+        with patch.object(live,"profile",side_effect=fake), patch.object(cli,"_progress"):
+            rows = cli._profile_all()
+        self.assertEqual([r["preset"] for r in rows], list(cli.presets()))
+        self.assertEqual(len(rows), 44)
+        self.assertEqual([r["preset"] for r in rows if r["status"] != "ok"], ["BICG"])
+        self.assertFalse(any("samples" in r for r in rows))
+
+    def test_profile_batch_rejects_overrides(self):
+        with patch.object(cli.sys,"argv",["pyk","profile","--all","--max-pad","0"]), \
+                patch.object(cli.sys,"stderr",StringIO()), patch.object(cli,"_profile_all") as collect, \
+                self.assertRaises(SystemExit) as error:
+            cli.main()
+        self.assertEqual(error.exception.code, 2)
+        collect.assert_not_called()
 
     def test_single_layout_has_no_comparison(self):
         self.prior["pad"] = None
         self.case, self.params = prepare({"preset":"nn"})
         data = dict.fromkeys(counters.METRICS,0)
+        data.update(metrics=dict.fromkeys(counters.REQUESTED,0),missing=[],invalid=[])
         result = self.collect([dict(order=[0],counts={"0":dict(data, passes=1)})])
         self.assertEqual(result["rows"][0]["baseline"],[0])
         self.assertFalse(result["rows"][0]["candidate"])

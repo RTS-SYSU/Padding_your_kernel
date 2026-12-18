@@ -7,8 +7,10 @@
 }
 .launch-row label { font-weight: 650; }
 #launch { width: auto; max-width: 100%; font-variant-numeric: tabular-nums; }
-#launch-help { color: var(--muted); font-size: 14px; }
-#run { margin-left: auto; }
+#launch-help { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+.launch-actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: 10px; }
+#profile { background: transparent; color: var(--green); }
+#profile:hover { background: var(--sage); }
 #condition-state { color: var(--muted); }
 .condition-groups {
   display: grid;
@@ -43,7 +45,12 @@
 #counter-table td span.changed { color: var(--green); }
 #counter-table .order { color: var(--muted); font: 14px/1.65 var(--sans); }
 #counter-table .counter-note { white-space: normal; overflow-wrap: anywhere; font: 15px/1.55 var(--sans); }
-#counter-status[data-status="partial"], #counter-status[data-status="unavailable"] { color: #783927; }
+#counter-status[data-status="partial"], #counter-status[data-status="unavailable"],
+#counter-audit .warning { color: #783927; }
+#counter-audit { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+#counter-audit:not(:empty) { margin-top: 10px; }
+#counter-audit details p { margin-left: 16px; }
+.counter-counts { display: flex; flex-wrap: wrap; gap: 4px 22px; margin-bottom: 3px; color: var(--ink); font-variant-numeric: tabular-nums; }
 #layers p { margin-top: 3px; white-space: pre-line; }
 #timing th { font-weight: 650; }
 .download { padding: 0; color: var(--green); border: 0; background: transparent; text-decoration: underline; cursor: pointer; }
@@ -54,7 +61,9 @@ input:read-only, select:disabled { color: var(--muted); background: #f1f0ea; }
   .parameters { grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr); }
   .parameters button { grid-column: 1 / -1; }
   .launch-row { display: grid; grid-template-columns: auto minmax(0,1fr); }
-  #launch-help, #run { grid-column: 1 / -1; margin: 0; }
+  #launch-help, .launch-actions { grid-column: 1 / -1; margin: 0; }
+  .launch-actions button { flex: 1 0 auto; }
+  .counter-counts strong { flex-basis: 100%; }
   .section-heading { flex-wrap: wrap; }
 }
 @media(max-width: 530px) {

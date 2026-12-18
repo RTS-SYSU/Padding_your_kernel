@@ -77,6 +77,10 @@ def _initial(c, seed):
 
 
 def _timed(driver, events, kernel, args, c):
+    if events is None:
+        kernel.launch(args, c["grid"], c["block"])
+        driver.sync()
+        return None
     start, stop = events
     driver.call("cuEventRecord", (ptr, ptr), start, None)
     kernel.launch(args, c["grid"], c["block"])
@@ -308,7 +312,7 @@ def trial(case, pad, index, profile_order=None):
     with Driver() as g:
         record = dict(name=case["name"], seed=42001+index, device=g.metadata(),
                       checks=0, events=[], grid=case["grid"], block=case["block"], pad=pad)
-        events = g.event(), g.event()
+        events = (g.event(), g.event()) if profile_order is None else None
         if pad is None:
             _no_pitch(g, events, case, record)
         elif case["name"] == "myocyte":

@@ -76,7 +76,10 @@ class WebTests(unittest.TestCase):
             if values["preset"]=="GEMM":
                 raise RuntimeError("GPU unavailable")
             return measure(values,progress,runner=receipt)
-        self.web = Server(0,Jobs(fake))
+        def profile(values, progress):
+            self.release.wait(8)
+            return dict(parameters=values, counters=dict(message="counts only"))
+        self.web = Server(0,Jobs(fake, profiler=profile))
         Thread(target=self.web.serve_forever, daemon=True).start()
 
     def tearDown(self):
@@ -141,6 +144,16 @@ class WebTests(unittest.TestCase):
         self.assertIsNone(report["pre_run"])
         self.assertEqual(report["four_layers"]["reason"], "same_layout")
         self.assertNotIn("未定", "".join(report["layers"]))
+
+    def test_profile_endpoint_uses_same_queue_without_timing(self):
+        self.assertIn('id="profile"',self.request("/")[1])
+        self.assertEqual(self.request("/api/profile",dict(preset="MVT",path="unsafe"))[0],400)
+        status,job = self.request("/api/profile",dict(preset="MVT"))
+        self.assertEqual(status,202)
+        self.assertEqual(self.request("/api/run",dict(preset="MVT"))[0],409)
+        report = self.finish(job)["result"]
+        self.assertNotIn("measurement",report)
+        self.assertEqual(report["counters"]["message"],"counts only")
 
     def test_single_flight(self):
         status,job = self.request("/api/run",dict(preset="MVT", block=512, rows=3584, width=3520))

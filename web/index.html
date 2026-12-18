@@ -39,7 +39,10 @@
         <label for="launch">常用启动配置</label>
         <select id="launch" aria-describedby="launch-help"></select>
         <span id="launch-help"></span>
-        <button type="submit" class="primary" id="run" value="gpu">启动真机实验</button>
+        <div class="launch-actions">
+          <button type="submit" class="primary" id="profile" title="采集硬件计数，跳过配对计时">仅采硬件计数</button>
+          <button type="submit" class="primary" id="run" value="gpu">启动真机实验</button>
+        </div>
       </div>
       <details class="advanced">
         <summary>高级参数</summary>
@@ -55,7 +58,7 @@
       </details>
       <details class="advanced" id="conditions">
         <summary>四层解释条件 <span id="condition-state"></span></summary>
-        <p>缓存和翻译条件可影响事前判断，推荐的 pad 保持不变。需要硬件计数的判断只在真机实验后给出。</p>
+        <p>缓存和翻译条件可影响事前判断，推荐的 pad 保持不变。仅采硬件计数可补充四层解释，实测加速比需要配对计时。</p>
         <div class="condition-groups">
           <div>
             <h3>缓存与复用</h3>
@@ -138,6 +141,7 @@
         <h2 id="counters-title">硬件计数</h2>
         <span id="counter-status"></span>
       </div>
+      <div id="counter-audit"></div>
       <div id="counter-table" class="table-region" tabindex="0" role="region" aria-label="本次硬件计数"></div>
     </section>
     <section class="comparison" id="explanation" aria-labelledby="layers-title" hidden>

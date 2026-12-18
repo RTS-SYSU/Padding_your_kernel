@@ -30,7 +30,8 @@ python web/serve.py
 | --- | --- |
 | **计算补量** | 显示每行补量。仅当补量大于 0 时，显示相对 pad0 的事前判断（加速、减速或未定）。0 表示保留原布局，“不适用”表示该阶段没有可独立调整的行距。 |
 | **启动真机实验** | 保留事前判断，校验输出。在两种布局不同时对比耗时并单列实测加速比。页面从访存请求、缓存复用、执行等待和 DRAM 流量四方面解释结果。 |
-| **下载实验记录** | 保存配置、输出校验、计时和硬件计数。服务仅在内存中保留最近 8 个任务，退出后清空。 |
+| **仅采硬件计数** | 校验输出，逐次列出 33 项计数的有效数、采集趟数和分析限制。跳过配对计时，可下载计数报告。 |
+| **下载实验记录** | 保存配置、输出校验、计时和硬件计数。服务在内存中保留最近 8 个任务，计数原始记录另存到磁盘。 |
 
 打开 **四层解释条件** 可按需指定组映射、目标读覆盖、初始缓存供数、固定 warp 归属和翻译窗口。缓存组映射支持标定 XOR 和自定义取模。选择后者可填写组数、路数及缓存行大小。点击 **计算补量** 即可阅读四层静态说明和下载 JSON。合格的真机记录还可用于逐序核查等待构成与 L2 服务假设。解释条件不参与补量选择。
 
@@ -82,10 +83,14 @@ python -m pip install ".[gpu]"
 padding-your-kernel list
 padding-your-kernel analyze --config configs/mvt.json
 padding-your-kernel check-data MVT
+padding-your-kernel profile MVT
+padding-your-kernel profile --all > coverage.json
 padding-your-kernel run MVT --rows 3584 --width 3520 --grid 7 --block 512
 ```
 
 只需要静态分析时，可以运行 `python -m pip install .`。默认端口被占用时，可用 `python web/serve.py --port 0` 启动，再打开终端打印的地址。
+
+`profile --all` 逐个采集 44 个阶段各自的默认配置。单个阶段可通过 `profile MVT` 等命令另设启动参数。两种入口均跳过计时。计数默认存入用户主目录下的 `Padding_your_kernel/captures/`，可用环境变量 `PYK_CAPTURE_DIR` 指定根目录。单趟采齐仍需另查 CTA、发射周期等条件。详见[采集与存档说明](docs/tool.md#硬件计数与存档)。
 
 ## 支持范围
 

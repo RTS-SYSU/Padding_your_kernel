@@ -69,12 +69,23 @@
 - `max_pad` 是每行附加元素数上限，可设 0 至 64。目标元素为 4 B。静态 `base` 须按 4 B 对齐，真机由工具分配显存，要求 4 KiB 同相对齐，建议保留 0。这些是当前工具的输入约束。
 - 4 个阶段 dwt2d、heartwall、leukocyte、particlefilter 缺少独立参考核，做输出一致性与边界检查。无独立行距的 6 个阶段用各自的参考输出核对。其他 34 个阶段用未添加行距参数的核核对。截尾、合成输入和部分阶段的限制见表格。
 
+## 硬件计数与存档
+
+网页“仅采硬件计数”和 `padding-your-kernel profile MVT` 只执行输出校验与 NCU 采集。可用与 `analyze` 相同的参数指定单个算子。批量命令 `padding-your-kernel profile --all > coverage.json` 串行遍历所有默认配置，不接受覆盖参数。批量输出逐算子摘要，单项失败会继续处理其余项。只要有采集失败、字段不全、单趟未确认或存档失败，`profile` 在输出 JSON 后返回非零退出码。
+
+- 非零补量分别采集正序 `[0,p]` 和逆序 `[p,0]`。pad0 和无独立行距只采原布局。按核名和启动顺序排除参考核、额外的基准核和清缓存核。
+- 所有采集均使用第一个输入种子 42001，校验进程、核名、启动配置、顺序和输出。仅采计数时用第一份通过校验的回执核对另一序的设备、镜像、输出与基址相位，跳过 CUDA 事件计时。常规 `run` 仍与首个计时进程核对。两种路径均用 NCU 显式请求同一组字段。
+- `counters.audit` 按目标启动记录有效字段数、缺失或无效的字段和实际趟数。33 项包括 11 个整核总量、6 个计数各自的最小值、最大值和均值，以及 CTA 首发与累计各自的总量和峰值。设备属性和重放趟数另记。均值以十进制字符串保留显示精度，零值有效，缺失值为 null。
+- `complete` 表示全部字段有效，`single_pass` 表示每次目标启动均确认一趟。两者都满足时 `status` 为 `ok`，部分可用时为 `partial`，无有效计数时为 `unavailable`。一序失败保留另一序，缺失位置不补零、不拼接。
+- `counters.quality` 另列分序检查发现的限制。CTA 首发和累计数均需与网格一致。发射周期不同会限制第三层联合分析。汇总值不足以唯一确定 L2 实例数时，保留总量。完整判断见 `four_layers`。仅采计数的报告不含 `measurement`、配对轮次或实测加速比，也不触发依赖已证实减速的服务代价检验。
+- `run` 与 `profile` 每次采集创建独立目录，默认在用户主目录下的 `Padding_your_kernel/captures/`。启动前可设置 `$env:PYK_CAPTURE_DIR = 'D:\captures'`。网页请求不接受存档路径。目录内的 `counters.json` 保存配置、回执、各启动解析值和核验结果。按 `forward`、`reverse` 或 `original` 分开保存命令、原始 CSV 和日志。存档失败见 `archive_error`，已核验的计时与计数仍保留。日志可能含本地路径及设备信息，存档由用户管理。
+
 ## 调用方式
 
 在仓库根目录运行 `python web/serve.py`。服务只监听 IPv4 回环地址。可用 `--port` 选择端口。命令行使用 `padding-your-kernel analyze --config configs/mvt.json` 或 `padding-your-kernel run MVT`。若已安装旧工具，需从当前仓库重新安装后再用命令行入口。
 
 - `GET /api/presets` 返回可选阶段、尺寸、线程映射及其限制。
-- `POST /api/analyze` 只做静态分析，`POST /api/run` 创建真机任务。两者使用同样的 JSON 参数，不接收 CUDA 文本、可执行文件或路径。二维 grid 或 block 表示为两个整数的数组。一维参数可用整数。
+- `POST /api/analyze` 只做静态分析，`POST /api/run` 创建常规真机任务，`POST /api/profile` 创建仅采计数任务。三者使用同样的 JSON 参数，不接收 CUDA 文本、可执行文件或路径。二维 grid 或 block 表示为两个整数的数组。一维参数可用整数。
 - `GET /api/jobs/<id>` 返回运行进度、错误或完整结果。任务状态为 `running`、`error` 或 `done`。同一服务一次只运行一项 GPU 任务。单个子进程超时 180 秒，计时或输出校验失败时不给出性能方向。独立采集失败仅限制硬件解释。
 
 ```json

@@ -318,6 +318,12 @@ def measured_report(case, report, counters, timing, layers):
     for expected,sample in zip(([0,pad],[pad,0]),counters["samples"],strict=True):
         check(sample["order"] == expected,"计数顺序与布局不符。")
         name = "forward" if expected[0]==0 else "reverse"
+        if sample.get("error"):
+            cache["orders"].append(dict(order=name,excluded=["capture_failed"]))
+            scheduler["orders"].append(dict(order=name,available=False,reason="capture_failed"))
+            service["orders"].append(dict(order=name,reason="capture_failed"))
+            layers[2] += " "+_order(name)+"采集失败，未参与联合分析。"
+            continue
         cells = [sample["counts"][str(i)] for i in (0,pad)]
         error = _source_error(cells,grid)
         prefix = " "+_order(name)+" "
@@ -325,7 +331,8 @@ def measured_report(case, report, counters, timing, layers):
             cache["orders"].append(dict(order=name,excluded=[error]))
             scheduler["orders"].append(dict(order=name,available=False,reason=error))
             service["orders"].append(dict(order=name,reason=error))
-            layers[2] += prefix+"未核实单趟和 CTA 计数，仅保留整核分项观测。"
+            reason = "单趟采集未确认" if error == "single_pass_unverified" else "CTA 计数未通过核验"
+            layers[2] += prefix+reason+"，仅保留整核分项观测。"
             continue
 
         address = (sample.get("bases") or {}).get(case["target"])
@@ -377,7 +384,7 @@ def measured_report(case, report, counters, timing, layers):
         scheduler["orders"].append(sched)
         if sched.get("reason") in ("issue_mismatch","invalid_execution_totals","invalid_scheduler_data"):
             layers[2] += prefix+"执行计数未通过同序检查，跳过等待与服务量联合检验。"
-        diag = _service(name,cells,sched,row,timing["direction"],tr)
+        diag = _service(name,cells,sched,row,timing.get("direction"),tr)
         if "translation_index" in tags:
             diag["translation_index"] = tags["translation_index"]
         service["orders"].append(diag)
