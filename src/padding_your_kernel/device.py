@@ -13,9 +13,9 @@ import random
 import numpy as np
 
 from .cuda_driver import Driver, i32, ptr, u64
+from .launches import GUARD_WORDS as GUARD
 
 
-GUARD = 4096  # 32-bit words on either side of the payload
 MAGIC = 0x53AE21C7
 SCRUB = 128 << 20
 SCRUBBER = ('extern "C" __global__ void scrub(unsigned *x,unsigned v)'
@@ -107,8 +107,10 @@ def _validate_initial(c, key, values, original):
         _check(np.isfinite(values.view("f4")).all(), f"{name}/{key}")
 
 
-def _matrix(g, events, c, pad, record, profile_order=None):
+def _matrix_setup(g, events, c, layouts, record):
+    """One allocation and reference for the approved layouts in this process."""
     rows, width = c["shape"]
+    pad = max(layouts)
     target = c["target"]
     name = c["name"]
     _check(0 < rows*(width + pad) < 2**31, "矩阵物理跨度")
@@ -118,8 +120,8 @@ def _matrix(g, events, c, pad, record, profile_order=None):
     ref = g.compile(c["reference"], c["kernel"]) if c.get("reference") else None
     record.update(cubin=kernel.digest, original=ref.digest if ref else None)
     arrays = _initial(c, record["seed"])
+    record["input_sha256"] = {key: sha256(values).hexdigest() for key, values in arrays.items()}
     dev, sizes, reset = {}, {}, {}
-    layouts = [0, pad] if pad else [0]
     for key, array in arrays.items():
         size = rows*(width + pad) if key == target else array.size
         sizes[key] = size
@@ -147,13 +149,13 @@ def _matrix(g, events, c, pad, record, profile_order=None):
             ct.c_float(k) if isinstance(k, float) else i32(k) for k in c["args"]]
     expected = {}
 
-    def launch(p, raw=False):
+    def launch(p, raw=False, *, setup=None):
         for key in dict.fromkeys([target, *c["outputs"]]):
             g.copy(dev[key]-4*GUARD, *reset[key, p if key == target else 0])
         scrub.launch([u64(trash), i32(record["checks"])], [SCRUB//1024, 1], [256, 1])
         g.sync()
         us = _timed(g, events, ref if raw else kernel,
-                    args if raw else [*args, i32(width+p)], c)
+                    args if raw else [*args, i32(width+p)], setup or c)
         for key, array in arrays.items():
             d = dev[key]
             if key != target and key not in c["outputs"]:
@@ -178,7 +180,13 @@ def _matrix(g, events, c, pad, record, profile_order=None):
         record["checks"] += 1
         return us
 
-    if ref:
+    return launch, expected
+
+
+def _matrix(g, events, c, pad, record, profile_order=None):
+    layouts = [0,pad] if pad else [0]
+    launch,expected = _matrix_setup(g,events,c,layouts,record)
+    if record["original"]:
         launch(0, raw=True)
     elif profile_order and profile_order[0] != 0:
         # Establish expected output even for the four stages with no reference.

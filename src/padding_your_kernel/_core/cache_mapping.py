@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 from .parametric import _integer
+from .certify.competition import Instructions, RepeatedSupport
 from .cache_events import masked_blocks, rectangular_blocks
 from .cache_intervals import Span, block_positions, common_repeats, warp_reuse
 
@@ -23,7 +24,6 @@ def _fold(high, masks):
     return code
 
 
-_RTX4060TI_XOR = (0x15, 0x3e, 0x54, 0x43, 0xe5, 0xa2, 0xb0, 0xc1, 0x38, 0x6e, 0x0b, 0xa8, 0xf1)
 
 
 @dataclass(frozen=True)
@@ -50,9 +50,6 @@ class CacheMap:
             raise ValueError("expected positive group and way counts")
         if not _integer(self.line_bytes, 32) or self.line_bytes % 32:
             raise ValueError("line_bytes must be a positive multiple of 32")
-        if self.xor_masks == _RTX4060TI_XOR and (
-                self.groups, self.ways, self.line_bytes, self.window_bytes) != (256, 4, 128, 1 << 28):
-            raise ValueError("the RTX 4060 Ti calibration requires its original geometry")
         if self.window_bytes is not None and (
                 not _integer(self.window_bytes, self.line_bytes) or self.window_bytes % self.line_bytes):
             raise ValueError("the alignment window must contain whole cache lines")
@@ -62,6 +59,10 @@ class CacheMap:
                 raise ValueError("invalid cache mapping bit masks")
         if self.xor_masks and self.groups & (self.groups-1):
             raise ValueError("XOR mapping requires a power-of-two group count")
+        # Slice reports contain one cell per slice. Reject unbounded
+        # output before constructing the per-slice arrays.
+        if len(self.slice_masks) > 11:
+            raise ValueError("slice reports support at most 2048 slices")
         if 1 << len(self.slice_masks) > self.groups:
             raise ValueError("more slices than groups")
 
@@ -82,15 +83,6 @@ class CacheMap:
     def slice_id(self, group):
         return sum(((group & mask).bit_count() & 1) << i
                    for i, mask in enumerate(self.slice_masks))
-
-
-# Explicit RTX 4060 Ti L1 model, calibrated relative to a 256 MiB window.
-# The group permutation between windows is unknown.
-RTX4060TI = CacheMap(
-    groups=256, ways=4, window_bytes=1 << 28,
-    xor_masks=_RTX4060TI_XOR,
-    slice_masks=(0x55, 0xaa),
-)
 
 
 def _bounds(counts, mapping):
@@ -118,7 +110,7 @@ def _bounds(counts, mapping):
     return lo, hi
 
 
-def placement(addresses, mapping=RTX4060TI, *, slice_capacity=None):
+def placement(addresses, mapping, *, slice_capacity=None):
     """Count distinct line tags at byte addresses in one cache domain.
 
     Optional slice_capacity is in equal full-line slots per slice. Across
@@ -248,17 +240,19 @@ def _settings(m, pad, baseline_pad, base, mapping, capacity):
     return base, (m.width+baseline_pad, m.width+pad)
 
 
-def _evaluate(blocks, base, pitches, mapping, capacity):
+def _evaluate(blocks, base, pitches, mapping, capacity, *, by_request=False):
     """Collect static CTA placements and independent warp service-rank bounds."""
     sectors_per_line = mapping.sectors_per_line if mapping else 128 // 32
     thresholds = [] if not mapping else [q for q in range(mapping.ways+1,mapping.ways-2,-1) if q >= 2]
     sides = [_side(p,mapping,thresholds) for p in pitches]
+    support = RepeatedSupport(mapping, capacity) if by_request else None
     adjacent = [s["adjacent"] for s in sides]
     stores = [s["stores"] for s in sides]
     single, same_size, window, writes = (_changes(mapping) for _ in range(4))
     covered = [0,0]
     active = verified = serial_count = common = 0
     examples = {}
+    usage = Instructions(mapping) if mapping else None
     for block,copies,runs,orders in blocks:
         records = defaultdict(list)
         previous = (set(),set())
@@ -270,12 +264,28 @@ def _evaluate(blocks, base, pitches, mapping, capacity):
             store_lines = (set(),set())
             for warp,ordinal,kind,pair in ops:
                 if kind == "ld":
+                    if usage is not None:
+                        usage.add(pair[:2], copies*count)
                     records[warp].append((span,ordinal,pair))
                     dest = reads
                 else:
                     dest = store_lines
+                if by_request:
+                    lines = [{z//sectors_per_line for z in row} for row in pair[:2]]
+                    if kind == "ld":
+                        change = _compare(sides, lines, copies*count, mapping, capacity, single, same_size)
+                        if change in ("smaller", "larger") and change not in examples:
+                            detail = _example(block, ordinal, lines, mapping)
+                            detail["request"] = detail.pop("step")
+                            detail["warp"] = warp
+                            examples[change] = detail
+                    else:
+                        _compare(stores, lines, copies*count, mapping, capacity, writes)
+                    continue
                 for j,sectors in enumerate(pair[:2]):
                     dest[j].update(z//sectors_per_line for z in sectors)
+            if by_request:
+                continue
             if store_lines[0]:
                 _compare(stores,store_lines,copies*count,mapping,capacity,writes)
             if reads[0]:
@@ -293,6 +303,8 @@ def _evaluate(blocks, base, pitches, mapping, capacity):
             # Empty logical steps separate windows, but do not erase reuse.
             previous, before = reads,span
             step += count
+        if by_request and records:
+            support.add(records, block, copies)
         for w,events in records.items():
             order,serial = orders.get(w,(None,False)) if isinstance(orders,dict) else orders
             active += copies
@@ -342,7 +354,8 @@ def _evaluate(blocks, base, pitches, mapping, capacity):
         groups=mapping.groups, ways=mapping.ways, line_bytes=mapping.line_bytes,
         window_bytes=mapping.window_bytes,
         xor_masks=list(mapping.xor_masks),slice_masks=list(mapping.slice_masks))
-    return dict(applicable=True, base=base, mapping=description, slice_capacity=capacity,
+    result = dict(applicable=True, base=base, mapping=description, slice_capacity=capacity,
+                instruction_pressure=usage.report() if usage else None,
                 position_unit="cta_step", position_thresholds=thresholds,
                 read_warps=active, verified_warps=verified,
                 ordered_reads=bool(active and serial_count==active),
@@ -353,9 +366,18 @@ def _evaluate(blocks, base, pitches, mapping, capacity):
                 adjacent_changes=window, store_changes=writes,
                 cut_condition="service-rank cuts, no intervening supply, each absence counted")
 
+    if by_request:
+        for side in sides:
+            del side["adjacent"]
+        for key in ("adjacent_changes", "window_repeat_capacity", "cut_condition"):
+            del result[key]
+        result["position_unit"] = "warp_request"
+        result["joint_reuse"] = support.report(mapping, capacity, bool(stores[0]["positions"]))
+    return result
+
 
 def access_mapping(launch, target, pad, *, mapping=None, base=None,
-                   slice_capacity=None, slots=None, baseline_pad=0):
+                   slice_capacity=None, slots=None, baseline_pad=0, by_request=False):
     """One independent target allocation, all modeled scalar access expressions.
 
     A supplied slots tuple must be valid for every active warp. Without this
@@ -363,12 +385,14 @@ def access_mapping(launch, target, pad, *, mapping=None, base=None,
     """
     m = launch.matrices[target]
     base,pitches = _settings(m,pad,baseline_pad,base,mapping,slice_capacity)
-    blocks = rectangular_blocks(launch,target,pitches,base,slots)
-    return _evaluate(blocks,base,pitches,mapping,slice_capacity)
+    if by_request and (slots is not None or mapping is None or mapping.window_bytes is not None):
+        raise ValueError("unordered comparison requires one global map and no supplied slots")
+    blocks = rectangular_blocks(launch,target,pitches,base,slots,correspond=by_request)
+    return _evaluate(blocks,base,pitches,mapping,slice_capacity,by_request=by_request)
 
 
 def masked_mapping(matrix, pad, blocks, *, mapping=None, base=None,
-                   slice_capacity=None, paths=None, baseline_pad=0):
+                   slice_capacity=None, paths=None, baseline_pad=0, by_request=False):
     """Physical blocks of steps of (warp index, target WarpOp) pairs.
 
     Key each supplied path by (block index, warp). Memory ordinals in its
@@ -376,5 +400,7 @@ def masked_mapping(matrix, pad, blocks, *, mapping=None, base=None,
     Unspecified warps retain order-free bounds. No block is a representative.
     """
     base,pitches = _settings(matrix,pad,baseline_pad,base,mapping,slice_capacity)
-    events = masked_blocks(matrix,blocks,pitches,base,paths)
-    return _evaluate(events,base,pitches,mapping,slice_capacity)
+    if by_request and (paths is not None or mapping is None or mapping.window_bytes is not None):
+        raise ValueError("unordered comparison requires one global map and no supplied paths")
+    events = masked_blocks(matrix,blocks,pitches,base,paths,correspond=by_request)
+    return _evaluate(events,base,pitches,mapping,slice_capacity,by_request=by_request)

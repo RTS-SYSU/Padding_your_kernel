@@ -17,14 +17,17 @@ class ModelTests(unittest.TestCase):
                 self.assertEqual(prepare(request, live=True)[1], prepare({"preset": request["preset"]})[1])
 
     def test_all_defaults(self):
-        positive = dict(ADI=64, ATAX=64, BICG=64, GEMVER=64, GESUMMV=64, GRAMSCHM=64,
-                        JACOBI2D=24, MVT=64, SYR2K=64, SYRK=64, hotspot=10, huffman=64,
-                        kmeans=30, leukocyte=15, particlefilter=3, pathfinder=20, srad=64)
+        states = []
+        nonzero = {}
         no_pitch = {"JACOBI1D","b+tree","bfs","lavaMD","mummergpu","nn"}
         for name, entry in presets().items():
             with self.subTest(name=name):
                 data = analyze({"preset":name})
-                self.assertEqual(data["pad"], None if name in no_pitch else positive.get(name,0))
+                proof = data["access_proof"]
+                states.append(proof["status"])
+                self.assertEqual(proof["status"] == "not_applicable", name in no_pitch)
+                self.assertEqual(data["pad"] is not None, proof["status"] == "proved")
+                self.assertNotIn("pre_run",data)
                 self.assertEqual(data["parameters"]["grid"],entry["launches"][0]["grid"])
                 self.assertNotIn("measurement",data)
                 self.assertNotIn("code",entry)
@@ -35,16 +38,34 @@ class ModelTests(unittest.TestCase):
                 self.assertTrue(all(data["layers"]))
                 self.assertTrue(data["reason"])
                 if data["selection"]:
-                    v = data["selection"]
-                    self.assertTrue(all(v["selected"][k] <= b for k,b in v["baseline"].items()))
-                    if data["pad"] and not v["improved"]:
-                        self.assertLess(v["min_excess"],data["d0"])
+                    self.assertEqual(data["pad"], data["selection"]["pad"])
+                    self.assertTrue(proof["V"]["thread_totals"])
+                    self.assertEqual(proof["allowance_bytes"],proof["allowance_lines"]*128)
+                    self.assertEqual(proof["all_common_line_windows"],proof["window_delta_upper_B"] == 0)
+                    self.assertEqual(len(proof["resource_D"]["selected"]),5)
+                    if data["pad"]:
+                        self.assertTrue(proof["strict_gain"])
+                        nonzero[name] = data["pad"]
+                    else:
+                        self.assertIsNone(proof["strict_gain"])
+        self.assertEqual(nonzero, {
+            "2MM": 32, "ADI": 16, "ATAX": 16, "BICG": 16, "CORR": 32, "COVAR": 32,
+            "GEMVER": 16, "GESUMMV": 16, "GRAMSCHM": 32, "MVT": 16, "SYRK": 16,
+            "SYR2K": 16, "gaussian": 1, "heartwall": 13, "hotspot3D": 32,
+            "huffman": 32, "hybridsort": 32, "leukocyte": 32, "lud": 16, "nw": 16,
+            "pathfinder": 4, "srad": 32, "streamcluster": 32,
+        })
+        self.assertEqual([states.count(s) for s in ("proved", "not_applicable")], [38, 6])
 
     def test_shape_budget_and_launch_all_affect_selection(self):
-        self.assertEqual(analyze(dict(preset="MVT",block=1024))["pad"],56)
-        self.assertEqual(analyze(dict(preset="mvt",rows=3584,width=3520,block=512))["pad"],24)
+        for block in (256,512,1024):
+            r=analyze(dict(preset="MVT",block=block))
+            self.assertEqual(r["pad"], 16)
+            self.assertEqual((r["access_proof"]["D0"],r["access_proof"]["D"]), (31,1))
+            self.assertEqual(r["stability"]["layouts"][0]["peak_bounds_B"][1], block*4096*4)
         r = analyze(dict(preset="MVT",rows=3264,width=3744,block=544))
-        self.assertEqual((r["parameters"]["grid"], r["pad"]), ([6,1],40))
+        self.assertEqual(r["parameters"]["grid"],[6,1])
+        self.assertEqual(analyze(dict(preset="MVT",rows=32,width=39,block=1))["pad"],1)
         self.assertEqual(analyze(dict(preset="MVT",max_pad=0))["pad"],0)
         self.assertEqual(prepare(dict(preset="GEMM",block=[16,16]))[1]["grid"], [32,32])
 

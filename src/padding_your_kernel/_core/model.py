@@ -1,7 +1,7 @@
 """Declarative inputs for one scalar launch. No device, policy or measured data."""
 from dataclasses import dataclass
 
-from .parametric import Matrix, _integer, warp_xy
+from .parametric import Matrix, WarpOp, _integer, warp_xy
 
 
 @dataclass(frozen=True)
@@ -90,3 +90,12 @@ class Launch:
         x0,x1,y0,y1 = self.domain
         return tuple((x,y) if x0 <= x < x1 and y0 <= y < y1 else None
                      for x,y in warp_xy(self.block,cta,warp))
+
+    def steps(self, cta, warp):
+        """Uncompressed path of one warp, with lane masks and empty steps intact."""
+        lanes = self.lanes(cta,warp)
+        for phase in self.phases:
+            for t in range(phase.count):
+                yield tuple(WarpOp(op.matrix,op.kind,tuple(
+                    op.point(*lane,t) if lane is not None else None for lane in lanes
+                )) for op in phase.ops)

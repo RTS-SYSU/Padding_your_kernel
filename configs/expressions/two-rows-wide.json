@@ -1,0 +1,8 @@
+{
+  "matrix": {"rows": 6, "width": 128, "element_bytes": 4, "base": 0},
+  "domain": [0, 32, 0, 2],
+  "block": [32, 1],
+  "grid": [1, 2],
+  "accesses": [{"kind": "st", "row": "4*(x//16)+y", "col": "x%16"}],
+  "max_pad": 64
+}

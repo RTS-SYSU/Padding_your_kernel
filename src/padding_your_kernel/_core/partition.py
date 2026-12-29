@@ -45,6 +45,7 @@ def _partition(m, pad, unit, runs):
     base = m.base // m.element_bytes
     points = split = joined = common = 0
     first_split = first_join = last = None
+    old_end = new_end = None
     for row, a, b in runs:
         x = base + row*m.width
         y = x + row*pad

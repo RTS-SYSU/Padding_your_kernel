@@ -1,8 +1,8 @@
 """Read-only analysis of two layouts. No kernel names, rankings or timings."""
 from collections import Counter, defaultdict
 from itertools import chain
-from .concentration import excess
-from .grouping import _ctas, footprint, warp_groups
+from .grouping import _ctas, footprint
+from .request_geometry import _warp_coefficients
 from .parametric import WarpOp, _integer
 from . import partition
 
@@ -71,21 +71,6 @@ def _flow(counts, scoped, unique):
     return result
 
 
-def _buckets(counts,flows):
-    """Histogram of the frozen D per instruction, before the maximum.
-
-    A virtual bucket number is not a service queue. Keep LD and ST apart.
-    """
-    result = {}
-    for k in flows:
-        pairs = counts[k,"D"]
-        expected = sum(n for _,_,n in flows[k]["32"]["instructions"]["transitions"])
-        if sum(pairs.values())!=expected:
-            raise ValueError("bucket and sector counts cover different instructions")
-        result[k] = [[a,b,n] for (a,b),n in sorted(pairs.items())]
-    return result
-
-
 def rectangular(launch, target, pad):
     """Retain actual CTA/warp grouping even when the selector compresses instructions."""
     if not _integer(pad):
@@ -93,11 +78,11 @@ def rectangular(launch, target, pad):
     m = launch.matrices[target]
     ops = [(op,p.count) for p in launch.phases for op in p.ops if op.matrix == m]
     changes = defaultdict(Counter)
-    for op,n in warp_groups(launch,m).items():
+    for op,n in _warp_coefficients(launch, m, 128).items():
         lines = tuple(op.touched(p,128) for p in (0,pad))
         changes[op.kind,32][tuple(len(op.touched(p)) for p in (0,pad))] += n
         changes[op.kind,128][tuple(map(len,lines))] += n
-        changes[op.kind,"D"][tuple(map(excess,lines))] += n
+
     flows = {}
     for kind in sorted({op.kind for op,_ in ops}):
         group = [(op,n) for op,n in ops if op.kind == kind]
@@ -114,7 +99,7 @@ def rectangular(launch, target, pad):
         full = [footprint(launch,m,p,kind) for p in (0,pad)]
         flows[kind] = {str(g):_flow(changes[kind,g],scoped[g],[f[g] for f in full])
                        for g in (32,128)}
-    return dict(flows=flows,buckets=_buckets(changes,flows),
+    return dict(flows=flows,
                 virtual_4k=[footprint(launch,m,p)[4096] for p in (0,pad)],
                 partitions=partition.projections(launch,m,pad,flows))
 
@@ -148,7 +133,7 @@ def masked(matrix, pad, blocks):
             counts[k,32][tuple(map(len,pair))] += 1
             lines = tuple({s//4 for s in sectors} for sectors in pair)
             counts[k,128][tuple(map(len,lines))] += 1
-            counts[k,"D"][tuple(map(excess,lines))] += 1
+
         cta = defaultdict(set)
         for (k,row),cols in positions.items():
             intervals[k].extend((row,a,b) for a,b in _merge((c,c) for c in cols))
@@ -166,31 +151,19 @@ def masked(matrix, pad, blocks):
                 for g,merge in ((32,_merge),(128,_lines))} for k in full}
     windows = [_size(_merge((a//128,b//128) for k in full for a,b in full[k][i]))
                for i in (0,1)]
-    return dict(flows=flows,buckets=_buckets(counts,flows),virtual_4k=windows,
+    return dict(flows=flows,virtual_4k=windows,
                 partitions=partition.coordinates(matrix,pad,intervals,flows))
 
 
-def describe(geometry, selection):
+def describe(geometry):
     """Use one accounting and evidence schema for regular and explicit masks."""
     flows = geometry["flows"]
-    if selection and "buckets" in geometry:
-        if (selection["bucket_bytes"],selection["window_bytes"])!=(256,4096):
-            raise ValueError("explanation requires the frozen virtual bucket parameters")
-        scores = {v["first"]:v["excess"] for v in selection["concentration"]}
-        for i,p in enumerate((0,selection["pad"])):
-            if p in scores and max(row[i] for rows in geometry["buckets"].values()
-                                    for row in rows)!=scores[p]:
-                raise ValueError("per-instruction bucket maximum disagrees with D")
     l1,l2,l3 = [],[],[]
     for k,units in flows.items():
         op = {"ld":"读","st":"写"}[k]
-        for g,field in (("32","sectors"),("128","lines")):
+        for g in ("32","128"):
             f = units[g]
             a,b,d = f["baseline"],f["candidate"],f["delta"]
-            if selection:
-                for v,key in ((a,"baseline"),(b,"selected")):
-                    if v["touches"] != selection[key]["warp_"+field+"_"+k]:
-                        raise ValueError("projection disagrees with V")
             l1.append(f"{op} {g} B 触及 {a['touches']}→{b['touches']}。")
             l2.append(f"{op} {g} B 独立区间 {a['unique']}→{b['unique']}，重复变化 "
                       f"{d['within_warp']:+}、{d['across_warps_in_block']:+}、{d['across_blocks']:+}。")

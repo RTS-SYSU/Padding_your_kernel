@@ -6,7 +6,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from padding_your_kernel.datasets import _verified, extract, worker_env
+from padding_your_kernel import datasets
+from padding_your_kernel.datasets import _verified, dataset_dir, extract, worker_env
 from padding_your_kernel.launches import configure, load_cases, with_sources
 from padding_your_kernel.model import analyze
 
@@ -19,11 +20,42 @@ class DatasetTests(unittest.TestCase):
             self.assertIsInstance(case["has_reference"], bool)
 
     def test_static_mode_without_downloads(self):
-        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"PYK_DATASET_DIR": tmp}):
-            self.assertEqual(Path(worker_env()["PYK_DATASET_DIR"]), Path(tmp).resolve())
-            self.assertEqual(analyze({"preset": "MVT"})["pad"], 64)
-            with self.assertRaisesRegex(RuntimeError, "PYK_DATASET_DIR"):
+        with TemporaryDirectory() as tmp, patch.object(datasets, "dataset_dir", return_value=Path(tmp) / "dataset"):
+            self.assertEqual(analyze({"preset": "MVT"})["access_proof"]["status"], "proved")
+            self.assertEqual(analyze(dict(preset="MVT",rows=2,width=7,block=1))["pad"],1)
+            with self.assertRaisesRegex(RuntimeError, "当前目录下没有 dataset"):
                 with_sources(load_cases()["MVT"])
+            with self.assertRaises(SystemExit) as error:
+                datasets.check_data(None)
+            self.assertEqual(str(error.exception), datasets.MISSING_DATASET)
+
+    def test_checkout_owns_dataset_even_after_relocation(self):
+        with TemporaryDirectory() as tmp:
+            parent = Path(tmp).resolve()
+            root = parent / "renamed checkout"
+            (root / "web").mkdir(parents=True)
+            (root / "web" / "serve.py").touch()
+            (parent / "dataset").mkdir()
+            module = root / "src" / "padding_your_kernel" / "datasets" / "__init__.py"
+            with patch.object(datasets, "__file__", str(module)), patch.object(Path, "cwd", return_value=parent), \
+                    patch.dict(os.environ, {"PYK_DATASET_DIR": str(parent / "dataset")}):
+                self.assertEqual(dataset_dir(), root / "dataset")
+                with self.assertRaisesRegex(RuntimeError, "当前目录下没有 dataset"):
+                    extract(load_cases()["MVT"])
+                (root / "dataset").mkdir()
+                self.assertEqual(dataset_dir(), root / "dataset")
+                self.assertEqual(Path(worker_env()["_PYK_WORKER_ROOT"]), root)
+                with self.assertRaisesRegex(RuntimeError, "缺少数据集文件"):
+                    extract(load_cases()["MVT"])
+
+    def test_installed_worker_preserves_invoking_directory(self):
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            parent = Path(tmp).resolve()
+            module = parent / "site-packages" / "padding_your_kernel" / "datasets" / "__init__.py"
+            with patch.object(datasets, "__file__", str(module)), patch.object(Path, "cwd", return_value=parent):
+                env = worker_env()
+                with patch.dict(os.environ, env), patch.object(Path, "cwd", return_value=module.parents[2]):
+                    self.assertEqual(dataset_dir(), parent / "dataset")
 
     def test_line_endings_and_wrong_version(self):
         with TemporaryDirectory() as tmp:

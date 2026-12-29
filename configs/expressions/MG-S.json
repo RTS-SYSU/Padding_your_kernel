@@ -1,0 +1,34 @@
+{
+  "matrix": {
+    "name": "M",
+    "rows": 1156,
+    "width": 34,
+    "element_bytes": 8,
+    "base": 0
+  },
+  "block": [
+    34,
+    1
+  ],
+  "grid": [
+    32,
+    32
+  ],
+  "domain": [
+    0,
+    1088,
+    0,
+    32
+  ],
+  "accesses": [
+    {
+      "kind": "ld",
+      "row": "(by + 1) * 34 + bx + 1",
+      "col": "tx + 1",
+      "where": "tx < 32"
+    }
+  ],
+  "sector_bytes": 32,
+  "line_bytes": 128,
+  "max_pad": 64
+}

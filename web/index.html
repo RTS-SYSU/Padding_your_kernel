@@ -1,90 +1,172 @@
 <!doctype html>
-<html lang="zh-CN" data-type="software" data-radius="sharp" data-buttons="solid">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="page-type" content="software">
-  <meta name="site-kind" content="software">
-  <meta name="theme-color" content="#292e2f">
-  <meta name="description" content="计算 CUDA 矩阵行尾补量，运行本地真机实验并查看计时、硬件计数和四层解释。">
-  <meta property="og:title" content="Padding your kernel">
-  <meta property="og:description" content="CUDA 行尾补量与真机实验工作台。">
+  <meta name="theme-color" content="#006d65">
+  <meta name="description" content="从访存表达式和启动配置推导 CUDA 矩阵行尾补量，对比布局，查看真机计时和四层证据。">
   <link rel="icon" href="mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="evidence.css">
   <link rel="stylesheet" href="experiment.css">
-  <title>CUDA 行尾补量 · Padding your kernel</title>
+  <title>补量计算 · Padding your kernel</title>
 </head>
 <body>
-  <header class="topbar">
-    <a class="skip" href="#top">跳到计算页</a>
-    <a class="brand" href="./">Padding your kernel</a>
+  <svg width="0" height="0" aria-hidden="true" class="absolute"><defs>
+    <symbol id="glyph-grid" viewBox="0 0 24 24"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></symbol>
+    <symbol id="glyph-book" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H5V3z M14 3v5h5M9 12h6m-6 4h6"/></symbol>
+    <symbol id="glyph-layers" viewBox="0 0 24 24"><path d="M2 7l10-5 10 5-10 5z M2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="glyph-help" viewBox="0 0 24 24"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M9 9a3 3 0 1 1 5 2.2c-1 .7-2 1.1-2 2.5M12 17h.01"/></symbol>
+    <symbol id="glyph-info" viewBox="0 0 24 24"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M12 11v5M12 7h.01"/></symbol>
+    <symbol id="glyph-sliders" viewBox="0 0 24 24"><path d="M4 6h3m4 0h9M4 12h9m4 0h3M4 18h3m4 0h9M7 4h4v4H7zM13 10h4v4h-4zM7 16h4v4H7z"/></symbol>
+    <symbol id="glyph-reset" viewBox="0 0 24 24"><path d="M4 10a8.5 8.5 0 1 1 1 7M4 4v6h6"/></symbol>
+    <symbol id="glyph-save" viewBox="0 0 24 24"><path d="M5 3h14v18l-7-5-7 5z"/></symbol>
+    <symbol id="glyph-play" viewBox="0 0 24 24"><path d="M6 3l14 9-14 9z"/></symbol>
+    <symbol id="glyph-close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18L18 6"/></symbol>
+    <symbol id="glyph-download" viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 3v12M7 10l5 5 5-5"/></symbol>
+    <symbol id="glyph-upload" viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 15V3M7 8l5-5 5 5"/></symbol>
+    <symbol id="glyph-chevron" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+    <symbol id="glyph-calc" viewBox="0 0 24 24"><path d="M5 2h14a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zM8 6h8M8 11h.1M12 11h.1M16 11h.1M8 15h.1M12 15h.1M16 15v3M8 18h.1M12 18h.1"/></symbol>
+  </defs></svg>
+  <a class="skip" href="#top">跳到工作区</a>
+  <header class="mast">
+    <div class="frame mast-inner">
+      <a class="brand" href="#calculate" data-go="calculate" aria-label="Padding your kernel 补量计算">
+        <img src="mark.svg" width="34" height="34" alt="">Padding your kernel
+      </a>
+      <nav aria-label="工作区" class="nav">
+        <a href="#calculate" data-go="calculate" aria-current="page"><svg class="glyph" aria-hidden="true"><use href="#glyph-grid"/></svg> 补量计算</a>
+        <a href="#proof" data-go="proof"><svg class="glyph" aria-hidden="true"><use href="#glyph-book"/></svg> 选值依据</a>
+        <a href="#layers" data-go="layers"><svg class="glyph" aria-hidden="true"><use href="#glyph-layers"/></svg> 四层解释</a>
+      </nav>
+      <button type="button" class="quiet help" data-dialog="guide"><svg class="glyph" aria-hidden="true"><use href="#glyph-help"/></svg> <span>使用说明</span></button>
+    </div>
   </header>
-
-  <main id="top" class="worksheet">
-    <h1>CUDA 行尾补量</h1>
-
-    <form id="inputs" aria-label="计算参数">
-      <div class="parameters">
-        <label for="preset">算子</label>
-        <select id="preset" name="preset"></select>
-        <label for="width">逻辑宽度 <var>W</var></label>
-        <input id="width" name="width" type="number" min="1" max="2147483647" step="1" required>
-        <label for="rows">行数 <var>R</var></label>
-        <input id="rows" name="rows" type="number" min="1" max="2147483647" step="1" required>
-        <label for="max-pad">补量上限</label>
-        <input id="max-pad" name="max_pad" type="number" min="0" max="64" step="1" value="64" required>
-        <button class="primary" type="submit">计算补量</button>
+  <main id="top" class="frame work" tabindex="-1">
+    <h1 id="page-name" class="sr-only">CUDA 行尾补量计算</h1>
+    <p id="form-error" role="alert" hidden></p>
+    <p class="run-state" id="run-state" role="status" hidden></p>
+    <div data-page="calculate" class="workspace" data-pane="setup">
+      <div id="small-switch" class="switch" role="group" aria-label="计算与结果">
+        <button type="button" aria-controls="setup" aria-pressed="true" data-pane-target="setup">设置参数</button>
+        <button type="button" aria-controls="answer" aria-pressed="false" data-pane-target="answer" disabled>查看结果</button>
       </div>
-      <div class="launch-row">
-        <label for="launch">常用启动配置</label>
-        <select id="launch" aria-describedby="launch-help"></select>
-        <span id="launch-help"></span>
-        <div class="launch-actions">
-          <button type="submit" class="primary" id="profile" title="采集硬件计数，跳过配对计时">仅采硬件计数</button>
-          <button type="submit" class="primary" id="run" value="gpu">启动真机实验</button>
-        </div>
-      </div>
-      <details class="advanced">
-        <summary>高级参数</summary>
-        <p class="kernel-id" id="kernel-id"></p>
-        <div class="advanced-fields">
+      <section class="paper setup" aria-labelledby="input-title" id="setup">
+        <header class="section-heading">
+          <h2 id="input-title">输入配置</h2>
+          <div class="switch" role="group" aria-label="选值输入方式">
+            <button type="button" id="preset-mode" aria-controls="inputs" aria-pressed="true">算子预设</button>
+            <button type="button" id="maps-mode" aria-controls="map-inputs" aria-pressed="false">访存表达式</button>
+          </div>
+        </header>
+        <form id="inputs" autocomplete="off" aria-labelledby="input-title">
+          <div class="setup-body">
+            <div class="fields primary-inputs">
+              <label>算子<select id="preset" name="preset"></select></label>
+              <label>启动配置<select id="launch" aria-describedby="launch-limit"></select></label>
+            </div>
+            <div class="fields parameters">
+              <label>逻辑宽度 W<input id="width" name="width" type="number" required></label>
+              <label>行数 R<input id="rows" name="rows" type="number" required></label>
+              <label id="position" hidden><span id="position-label"></span><input name="position" type="number" step="1" required disabled></label>
+              <label>补量上限<input id="max-pad" name="max_pad" type="number" min="0" max="64" step="1" value="64" required></label>
+            </div>
+            <div class="launch-fields">
+              <div class="axes" role="group" aria-labelledby="block-label">
+                <span id="block-label">线程块 Block</span>
+                <label>X<input name="block_x" type="number" aria-label="Block X" min="1" max="1024" required></label>
+                <label>Y<input name="block_y" type="number" aria-label="Block Y" min="1" max="1024" required></label>
+              </div>
+              <div class="axes" role="group" aria-labelledby="grid-label">
+                <span id="grid-label">网格 Grid</span>
+                <label>X<input name="grid_x" type="number" aria-label="Grid X" min="1" required></label>
+                <label>Y<input name="grid_y" type="number" aria-label="Grid Y" min="1" max="65535" required></label>
+              </div>
+            </div>
+            <div class="launch-meta">
+              <label class="grid-policy">Grid 方式<select id="grid-mode"></select></label>
+              <button type="button" class="quiet" id="launch-detail" data-dialog="launch-info"><svg class="glyph" aria-hidden="true"><use href="#glyph-info"/></svg> 启动详情</button>
+            </div>
+            <p id="launch-error" role="alert" hidden></p>
+            <div class="launch-info" aria-live="polite">
+              <span>线程 / 块<b id="thread-count"></b></span>
+              <span>Warp / 块<b id="warp-count"></b></span>
+              <span>线程块数<b id="block-count"></b></span>
+              <span>总线程数<b id="launch-count"></b></span>
+            </div>
+            <div id="active-config" hidden>
+              <span id="config-note"></span>
+              <button type="button" class="download" id="delete-config" hidden>删除保存项</button>
+            </div>
+            <div class="tools">
+              <button type="button" class="quiet" data-dialog="advanced"><svg class="glyph" aria-hidden="true"><use href="#glyph-sliders"/></svg> 高级设置<span id="has-settings" hidden>已修改</span></button>
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" class="quiet" id="reset-config" title="恢复原始配置"><svg class="glyph" aria-hidden="true"><use href="#glyph-reset"/></svg> 重置</button>
+                <button type="button" class="quiet" id="save-config"><svg class="glyph" aria-hidden="true"><use href="#glyph-save"/></svg> 保存配置</button>
+              </div>
+            </div>
+          </div>
+          <div class="actions">
+            <button class="primary" type="submit" id="calculate"><svg class="glyph" aria-hidden="true"><use href="#glyph-calc"/></svg> 计算补量</button>
+            <button class="secondary" type="submit" id="run" aria-describedby="run-limit" disabled><svg class="glyph" aria-hidden="true"><use href="#glyph-play"/></svg> 真机验证</button>
+          </div>
+          <p class="limits" id="run-limit" hidden></p>
+          <dialog id="launch-info" aria-labelledby="launch-title">
+            <div class="dialog-title"><h2 id="launch-title">启动详情</h2><button type="button" class="icon" data-close aria-label="关闭启动详情"><svg class="glyph" aria-hidden="true"><use href="#glyph-close"/></svg></button></div>
+            <div class="dialog-body">
+              <p id="launch-help" class="font-semibold"></p>
+              <p class="limits" id="launch-limit"></p>
+              <p id="min-grid"></p>
+              <p class="kernel-id" id="kernel-id"></p>
+            </div>
+            <div class="dialog-actions">
+              <button type="button" class="primary" data-close>完成</button>
+            </div>
+          </dialog>
+          <dialog id="advanced" aria-labelledby="advanced-title">
+            <div class="dialog-title"><h2 id="advanced-title">高级设置</h2><button type="button" class="icon" data-close aria-label="关闭高级设置"><svg class="glyph" aria-hidden="true"><use href="#glyph-close"/></svg></button></div>
+            <div class="dialog-body">
+              <div class="switch" role="group" aria-label="高级设置类别" data-sections="settings">
+                <button type="button" aria-pressed="true" data-item="hardware">硬件与选值</button>
+                <button type="button" aria-pressed="false" data-item="assumptions">四层解释条件 <span id="condition-state"></span></button>
+              </div>
+              <div data-part="hardware"><div class="advanced-fields">
           <label>分析范围 <select id="scope" name="scope" disabled></select></label>
           <label>目标矩阵基地址 / B <input name="base" value="0" required spellcheck="false" autocomplete="off"></label>
-          <label>线程块 block <input name="block" required autocomplete="off"></label>
-          <label>网格 grid <input name="grid" placeholder="按有效域计算" autocomplete="off"></label>
+          <label>选值扇区 S / B <input name="sector_bytes" type="number" value="32" min="4" max="4096" step="4" required aria-describedby="unit-help"></label>
+          <label>选值缓存行 L / B <input name="line_bytes" type="number" value="128" min="4" max="4096" step="4" required aria-describedby="unit-help"></label>
         </div>
-        <p id="launch-limit"></p>
-        <p>基地址用于计算补量。真机由程序分配显存，要求与模型基址同为 4 KiB 对齐。补量上限为 64 个元素。</p>
-      </details>
-      <details class="advanced" id="conditions">
-        <summary>四层解释条件 <span id="condition-state"></span></summary>
-        <p>缓存和翻译条件可影响事前判断，推荐的 pad 保持不变。仅采硬件计数可补充四层解释，实测加速比需要配对计时。</p>
+        <p id="unit-help">S 为扇区大小，须为 4 B 的倍数。L 为缓存行大小，须为 S 的倍数。选值按请求规模和可用预算比较最坏读需求。计数报告使用采集设备的单位。</p>
+        <p>预设按 256 组、4 路、4 片的参考结构选值。要声明其他结构，可切到访存表达式并编辑 <code>geometries</code>。</p>
+        <p>真机由程序分配显存，要求与模型基址同为 4 KiB 对齐。补量上限为 64 个元素。</p></div>
+              <div data-part="assumptions" hidden><div id="conditions"><p>以下条件仅用于运行后的四层解释，不参与补量计算。只在有相应依据时填写。加速比由配对计时给出。</p>
         <div class="condition-groups">
           <div>
             <h3>缓存与复用</h3>
-            <label class="toggle"><input name="mapping" type="checkbox" aria-controls="mapping-options">分析 L1 缓存组映射与竞争</label>
+            <label class="toggle"><input name="mapping" type="checkbox" aria-controls="mapping-options">分析缓存组、分片与复用位置</label>
             <div id="mapping-options" hidden>
-              <div class="advanced-fields">
-                <label>映射方式
-                  <select name="indexing" disabled>
-                    <option value="l1_xor_256x4_128b">标定 XOR</option>
-                    <option value="modulo">自定义取模</option>
-                  </select>
-                </label>
-              </div>
-              <p id="mapping-xor">固定 256 组、4 路、每行 128 B。共 4 个分片，每片 64 组。在同一 256 MiB 对齐窗口内用异或计算相对组号。</p>
-              <div id="mapping-modulo" hidden>
+              <div>
                 <div class="advanced-fields">
-                  <label>组数 <input name="groups" type="number" value="256" min="1" step="1" required disabled></label>
-                  <label>路数 <input name="ways" type="number" value="4" min="1" step="1" required disabled></label>
-                  <label>行大小 / B <input name="line_bytes" type="number" value="128" min="32" step="32" required disabled></label>
+                  <label>组数 <input name="groups" type="number" min="1" step="1" required disabled></label>
+                  <label>路数 <input name="ways" type="number" min="1" step="1" required disabled></label>
+                  <label>分片数 <input name="slices" type="number" min="1" max="2048" step="1" required disabled></label>
+                  <label>映射行大小 / B <input name="mapping_line_bytes" type="number" min="32" step="32" required disabled></label>
                 </div>
-                <p>假设以缓存行号对组数取模得到组号。行大小须为 32 B 的正整数倍，实际硬件映射仍需核实。</p>
+                <p>假设以缓存行号对组数取模得到组号。分片号按组号对分片数取模。分片数取 2 的幂且须整除总组数。行大小须为 32 B 的正整数倍。</p>
               </div>
-              <p>按给定基址逐组计算，大矩阵可能耗时较长。</p>
+              <div class="advanced-fields">
+                <label>每片可用行数 <input name="slice_capacity" type="number" min="1" step="1" placeholder="可选" disabled></label>
+              </div>
+              <p>留空只限制组路数。按实际地址逐组计算，大矩阵可能耗时较长。</p>
             </div>
             <label class="toggle"><input name="target_read_coverage" type="checkbox">假设目标读次数及 sector 计数口径与实测一致</label>
             <div id="supply-options" hidden>
+              <div id="replacement" hidden>
+                <div class="advanced-fields">
+                  <label>驱逐所需同组异标签数下限 K <input name="eviction_min" type="number" min="1" step="1" placeholder="可选" disabled></label>
+                </div>
+                <p>仅在目标只读、块内同一扇区再次读取前上一次读均已填入并刷新、且只能由同组其他标签驱逐时填写。K 不超过路数。</p>
+              </div>
               <label class="toggle"><input name="supply" type="checkbox">限制初始缓存供数，额外首次命中为 0</label>
               <div class="advanced-fields" id="supply-fields" hidden>
                 <label>缓存域数上限 <input name="domains" type="number" min="1" required></label>
@@ -97,10 +179,10 @@
           <div>
             <h3>地址翻译</h3>
             <label class="toggle"><input name="translation" type="checkbox">分析目标读的虚拟窗口</label>
-            <p>只填窗口大小时统计地址分布。填写容量后，按每个线程块独立的全相联 LRU 模型计算缺失界。</p>
+            <p>只填窗口大小时统计地址分布。填写容量后，按每个线程块独立的全相联 LRU 模型计算条件缺失界。</p>
             <div id="translation-fields" hidden>
               <div class="advanced-fields">
-                <label>窗口大小 / B <input name="window_bytes" type="number" min="1" value="4096" required></label>
+                <label>窗口大小 / B <input name="window_bytes" type="number" min="1" required></label>
                 <label>翻译容量 / 项 <input name="capacity" type="number" min="1" placeholder="可选"></label>
               </div>
               <div id="translation-model" hidden>
@@ -114,47 +196,226 @@
               </div>
             </div>
           </div>
+        </div></div></div>
+            </div>
+            <div class="dialog-actions">
+              <button type="button" class="quiet" id="reset-advanced">恢复默认</button>
+              <button type="button" class="primary" id="accept-advanced">完成设置</button>
+            </div>
+          </dialog>
+        </form>
+        <form id="map-inputs" aria-label="按统一访存表达式选值" hidden>
+          <div class="setup-body">
+            <div class="editor-heading">
+              <label for="access-json">访存映射 JSON</label>
+              <button class="download" type="button" id="load-maps">载入当前预设</button>
+            </div>
+            <textarea id="access-json" rows="14" spellcheck="false" autocomplete="off" required
+                      aria-describedby="map-help form-error" placeholder="粘贴包含 matrix、block、grid 和 accesses 的 JSON"></textarea>
+            <p id="map-help" class="limits">row 和 col 指定坐标，extent 指定循环范围。自定义表达式仅用于静态分析。</p>
+          </div>
+          <div class="actions"><button class="primary" type="submit"><svg class="glyph" aria-hidden="true"><use href="#glyph-calc"/></svg> 计算补量</button></div>
+        </form>
+      </section>
+
+      <section class="paper answer" id="answer" aria-labelledby="result-title" tabindex="-1">
+        <header class="section-heading">
+          <h2 id="result-title">选值结果</h2>
+          <button class="quiet" type="button" id="export-short" disabled><svg class="glyph" aria-hidden="true"><use href="#glyph-download"/></svg> 导出结果</button>
+        </header>
+        <div id="pending" class="empty">
+          <svg class="glyph" aria-hidden="true"><use href="#glyph-grid"/></svg>
+          <h3 id="pending-title">正在计算补量</h3>
+          <p id="pending-message">根据访存映射和启动配置计算。</p>
         </div>
-      </details>
-      <p id="form-error" role="alert" hidden></p>
-    </form>
+        <div class="result-body" id="pad-result" aria-live="polite" hidden>
+          <div class="metrics">
+            <div class="pad-figure">
+              <span id="pad-label">pad</span><strong id="pad-value"></strong>
+              <span id="pad-unit">元素 / 行</span>
+            </div>
+            <dl class="value"><dt>物理行距</dt><dd id="pitch"></dd></dl>
+            <dl class="value"><dt>额外存储</dt><dd id="allocation"></dd></dl>
+          </div>
+          <figure class="plot" id="layout-plot" aria-labelledby="chart-title">
+            <div class="plot-head">
+              <figcaption id="chart-title">矩阵布局</figcaption>
+              <div class="switch" role="group" aria-label="布局视图" id="chart-modes">
+                <button type="button" data-chart="tail" aria-pressed="true">行尾补量</button>
+                <button type="button" data-chart="offset" aria-pressed="false">行首偏移</button>
+              </div>
+            </div>
+            <div id="plot-area"></div>
+            <div class="plot-legend" id="chart-key"></div>
+          </figure>
+          <div class="reading">
+            <div class="flex items-center justify-between gap-2">
+              <h3 id="qualifier">选值说明</h3>
+              <div class="inline-actions">
+                <button type="button" class="download" data-go="proof">查看依据</button>
+                <button type="button" class="download" id="open-analysis">四层解释 <svg class="glyph" aria-hidden="true"><use href="#glyph-chevron"/></svg></button>
+              </div>
+            </div>
+            <p id="decision-short"></p>
+            <span id="access-status" hidden>保留原布局</span>
+            <p id="selection-units" class="limits" hidden></p>
+            <p id="pad-speedup" hidden></p>
+          </div>
+        </div>
+      </section>
+    </div>
 
-    <p class="run-state" id="run-state" role="status" hidden></p>
-    <p class="recommendation" id="pad-result" aria-live="polite" hidden>
-      <span>pad</span>
-      <strong id="pad-value"></strong>
-      <span id="pad-unit">元素 / 行</span>
-      <span id="pad-prior">事前判断 · <span id="prior-verdict"></span></span>
-      <span id="pad-speedup" hidden></span>
-      <span id="prior-reason"></span>
-    </p>
-
-    <section class="comparison" id="measurement" aria-labelledby="measurement-title" hidden>
+    <div data-page="proof" hidden>
+      <section class="paper page-body" id="map-proof" aria-labelledby="proof-heading" hidden>
+        <header class="section-heading">
+          <h2 id="proof-heading">选值依据</h2>
+          <div class="inline-actions">
+            <button class="quiet" type="button" id="download-input"><svg class="glyph" aria-hidden="true"><use href="#glyph-download"/></svg> 访存表达式</button>
+            <button class="quiet" type="button" id="download-maps"><svg class="glyph" aria-hidden="true"><use href="#glyph-download"/></svg> 选值报告</button>
+          </div>
+        </header>
+        <p id="map-summary" class="context"></p>
+        <div class="switch" role="group" aria-label="选值视图" data-sections="proof">
+          <button type="button" aria-pressed="true" data-item="reasoning">选择过程</button>
+          <button type="button" aria-pressed="false" data-item="measurements">指标明细</button>
+          <button type="button" aria-pressed="false" data-item="alternates">补量对照</button>
+        </div>
+        <div data-part="reasoning" class="proof-layout">
+          <div id="decision-path"></div>
+          <section class="record"><h3>数学依据</h3><div id="map-notes"></div></section>
+        </div>
+        <div id="map-checks" data-part="measurements" hidden>
+          <div class="proof-layout">
+            <div class="table-region" id="bound-table" tabindex="0" role="region" aria-label="请求量和集中度"></div>
+            <div class="record">
+              <h3>指标说明</h3>
+              <p id="projection-info"></p><p id="window-proof"></p><p id="spread-info"></p>
+            </div>
+          </div>
+        </div>
+        <div data-part="alternates" hidden><section id="pitch-audit" aria-labelledby="audit-heading">
+            <h3 id="audit-heading">补量对照</h3>
+            <p>比较原布局、对齐规则、奇数行距和推荐值。可再填一个补量，核对它的请求与放置代价。</p>
+            <div class="audit-actions">
+              <label for="audit-pad">附加补量</label>
+              <input type="number" id="audit-pad" min="0" step="1" inputmode="numeric" placeholder="选填">
+              <button type="button" id="audit-run" class="download">计算对照</button>
+              <button type="button" id="audit-export" class="download" hidden>下载对照</button>
+            </div>
+            <p id="audit-status" role="status" aria-live="polite"></p>
+            <div id="audit-report" hidden>
+              <div id="audit-rows" class="table-region" role="region" tabindex="0" aria-label="补量的结构代价"></div>
+              <p id="audit-note"></p>
+              <details id="audit-ranks">
+                <summary>阶段候选与决胜</summary>
+                <p>只列出进入各阶段决胜的代表。V 每类保留最小的合格补量。某阶段的胜者还可能由 H 或补充证明改选。</p>
+                <div id="audit-ties" class="table-region" role="region" tabindex="0" aria-label="阶段候选的比较依据"></div>
+              </details>
+            </div></section></div>
+      </section>
+      <div id="proof-empty" class="paper empty" hidden><svg class="glyph" aria-hidden="true"><use href="#glyph-book"/></svg><h2>还没有选值依据</h2><p>先根据当前输入计算补量。</p><button type="button" class="secondary" data-go="calculate">返回计算</button></div>
+    </div>
+    <div data-page="layers" hidden>
+      <div id="layers-empty" class="paper empty" hidden>
+        <svg class="glyph" aria-hidden="true"><use href="#glyph-layers"/></svg><h2>需要先确定布局</h2><p id="layers-prompt">请先计算补量，或导入已有的四层报告。</p>
+        <div class="inline-actions"><button type="button" class="secondary" data-go="calculate">返回计算</button><button type="button" class="primary" data-dialog="import-dialog">导入报告</button></div>
+      </div>
+      <section class="paper page-body" id="layers-body" aria-labelledby="analysis-title">
+        <div class="section-heading">
+          <h2 id="analysis-title">四层解释</h2>
+          <div class="inline-actions">
+            <button type="button" class="quiet" data-dialog="import-dialog"><svg class="glyph" aria-hidden="true"><use href="#glyph-upload"/></svg> 导入报告</button>
+            <button type="button" class="quiet" id="download-analysis" hidden><svg class="glyph" aria-hidden="true"><use href="#glyph-download"/></svg> 计数报告</button>
+            <button type="button" class="quiet" id="download" hidden><svg class="glyph" aria-hidden="true"><use href="#glyph-download"/></svg> 实验记录</button>
+          </div>
+        </div>
+        <div class="experiment-head" id="run-controls">
+          <div><p id="analysis-config"></p><p id="layer-context"></p></div>
+          <div class="inline-actions">
+            <button type="submit" form="inputs" id="profile" aria-describedby="live-limit" class="secondary" disabled>仅采硬件计数</button>
+          </div>
+        </div>
+        <p class="limits" id="live-limit" hidden></p>
+        <div id="receipt-switch" hidden>
+          <span id="receipt-title"></span>
+          <button class="download" id="view-timing" type="button">真机结果</button>
+          <button class="download" id="view-profile" type="button">独立计数</button>
+        </div>
+        <div id="experiment-tabs" class="switch" role="group" aria-label="分析视图" data-sections="results">
+          <button type="button" aria-pressed="true" data-item="logic">四层分析</button>
+          <button type="button" aria-pressed="false" data-item="events">配对计时</button>
+          <button type="button" aria-pressed="false" data-item="counts">硬件计数</button>
+        </div>
+        <div data-part="logic">
+          <section id="explanation" aria-label="四层证据">
+            <div class="layer-grid">
+              <div id="layer-switch" role="group" aria-label="选择解释层">
+                <button type="button" data-layer="0" aria-pressed="true"><span>01</span>全局访存</button>
+                <button type="button" data-layer="1" aria-pressed="false"><span>02</span>缓存与复用</button>
+                <button type="button" data-layer="2" aria-pressed="false"><span>03</span>执行与等待</button>
+                <button type="button" data-layer="3" aria-pressed="false"><span>04</span>翻译与内存服务</button>
+              </div>
+              <div id="layer-content"><ol class="derivation" id="layers"></ol>
+                <div id="wait-evidence" hidden></div>
+                <div id="layer-evidence" class="ev-sheet" hidden></div>
+              </div>
+            </div>
+          </section>
+        </div>
+        <div data-part="events" hidden><section id="measurement" aria-labelledby="measurement-title" hidden>
       <div class="section-heading">
         <h2 id="measurement-title">真机实验结果</h2>
-        <button type="button" class="download" id="download">下载实验记录</button>
+
       </div>
       <div id="timing" class="table-region" tabindex="0" role="region" aria-label="真机结果表"></div>
-    </section>
-    <section class="comparison" id="counters" aria-labelledby="counters-title" hidden>
+      <div id="timing-evidence" class="ev-sheet" hidden></div>
+    </section></div>
+        <div data-part="counts" hidden><section id="counters" aria-labelledby="counters-title" hidden>
       <div class="section-heading">
         <h2 id="counters-title">硬件计数</h2>
         <span id="counter-status"></span>
       </div>
       <div id="counter-audit"></div>
       <div id="counter-table" class="table-region" tabindex="0" role="region" aria-label="本次硬件计数"></div>
-    </section>
-    <section class="comparison" id="explanation" aria-labelledby="layers-title" hidden>
-      <div class="section-heading">
-        <h2 id="layers-title">四层解释</h2>
-        <span id="layer-context"></span>
-        <button type="button" class="download" id="download-analysis" hidden>下载静态报告</button>
+    </section></div>
+      </section>
+      <section id="imported" class="paper page-body" aria-labelledby="import-title" hidden></section>
+    </div>
+    <dialog id="import-dialog" aria-labelledby="import-guide">
+      <div class="dialog-title"><h2 id="import-guide">导入四层报告</h2><button class="icon" type="button" data-close aria-label="关闭导入"><svg class="glyph" aria-hidden="true"><use href="#glyph-close"/></svg></button></div>
+      <div class="dialog-body">
+        <p>选择本工具 <code>explain</code> 生成的 JSON。文件只在浏览器中读取，不触发运行，也不会改变当前配置。</p>
+        <label>四层报告<input type="file" id="import-file" accept=".json,application/json"></label>
+        <p id="import-error" role="alert" hidden></p>
       </div>
-      <ol class="derivation" id="layers"></ol>
-    </section>
+      <div class="dialog-actions"><button type="button" data-close class="secondary">取消</button><button type="button" id="import-go" class="primary">打开报告</button></div>
+    </dialog>
+    <dialog id="config-dialog" aria-labelledby="config-title">
+      <form id="config-form">
+        <h2 id="config-title">保存配置</h2>
+        <p class="limits" id="config-description"></p>
+        <label id="config-label">配置名称<input id="config-name" type="text" maxlength="48" required autocomplete="off"></label>
+        <p id="config-error" role="alert" hidden></p>
+        <div class="tools">
+          <button type="button" class="primary secondary" id="cancel-config">取消</button>
+          <button type="submit" class="primary" id="confirm-config">保存</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="guide" aria-labelledby="guide-title">
+      <div class="dialog-title"><h2 id="guide-title">使用说明</h2><button type="button" class="icon" data-close aria-label="关闭使用说明"><svg class="glyph" aria-hidden="true"><use href="#glyph-close"/></svg></button></div>
+      <div class="dialog-body guide">
+        <h3>计算每行补量</h3>
+        <p>选择算子和启动配置，或粘贴访存表达式。灰色数值由当前阶段或覆盖规则决定，可在启动详情中查看限制。</p>
+        <h3>选值依据与真机验证</h3>
+        <p>选值依据列出入选条件、仍可选的补量和最终取舍。点击计算补量右侧的“真机验证”，可直接验证当前预设和参数。完成后自动显示实测结果。</p>
+        <h3>核对实测与四层解释</h3>
+        <p>选值只依赖布局和访问，不能保证加速。真机实验需本地 GPU 和数据集。采集计数需要 Nsight Compute。也可离线导入 explain 输出的 JSON。</p>
+        <p class="limits" id="version"></p>
+      </div>
+    </dialog>
   </main>
-
   <script id="bootstrap" type="application/json"><!-- bootstrap --></script>
-  <script src="app.js" defer></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>

@@ -11,7 +11,7 @@ import sys
 from threading import Lock
 
 from .counters import collect, explain
-from .layers import measured_report
+from .layers import evidence_report, measured_report
 from .datasets import worker_env
 from .model import prepare, analyze
 
@@ -50,15 +50,18 @@ def _times(triplet):
 
 def _timing(processes):
     """Compare each process independently before reporting an overall direction."""
-    medians, wins, losses = [], [], []
+    medians, wins, losses, paired = [], [], [], []
     for rounds in processes:
         changes = [a - b for a, b in rounds]
+        paired.extend(changes)
         medians.append(median(changes))
         wins.append(sum(d > 0 for d in changes))
         losses.append(sum(d < 0 for d in changes))
-    direction = ("faster" if min(medians) > 10 and min(wins) >= 6 else
-                 "slower" if max(medians) < -10 and min(losses) >= 6 else "unresolved")
-    return dict(direction=direction, process_saved_us=medians, wins=wins, losses=losses)
+    lo, hi = min(paired), max(paired)
+    rates = [median(100*((a-b)/a) for a,b in group) for group in processes]
+    direction = "faster" if min(rates)>0 else "slower" if max(rates)<0 else "unresolved"
+    return dict(direction=direction, process_saved_us=medians, process_saved_pct=rates,
+                all_rounds_same_sign=lo>0 or hi<0, wins=wins, losses=losses, paired_range_us=[lo,hi])
 
 
 def summarize(pad, records):
@@ -91,16 +94,23 @@ def summarize(pad, records):
     return dict(**info, **stats, rounds=len(pairs),
                 verdict={"faster":"加速","slower":"减速","unresolved":"未定"}[direction],
                 baseline_us=median(a for a,b in pairs), candidate_us=median(b for a,b in pairs),
-                saved_us=median(a-b for a,b in pairs), saved_pct=median(100*(1-b/a) for a,b in pairs),
+                saved_us=median(a-b for a,b in pairs), saved_pct=median(100*((a-b)/a) for a,b in pairs),
                 speedup=median(a/b for a,b in pairs),
-                explanation="三个进程未全部通过同向轮数和时间差门槛。" if direction=="unresolved"
-                else "三个进程均满足同向轮数和时间差门槛。")
+                explanation="三个进程的节时率中位数未严格同号，方向未定。" if direction=="unresolved"
+                else "三个进程的节时率中位数严格同号。仅描述本次观测。")
+
+
+def _selection(case, params):
+    report = analyze(params)
+    if case["target"] and (type(report["pad"]) is not int or report["access_proof"]["status"] != "proved"):
+        raise ValueError("缺少有效的选值证明，未启动真机任务。")
+    return report
 
 
 def measure(values, progress=lambda message: None, runner=run_process, collector=collect):
     case, params = prepare(values, live=True)
     progress("正在按实际启动配置计算 pad…")
-    report = analyze(params)
+    report = _selection(case, params)
     pad = report["pad"]
     count = 3 if pad else 1
     records = []
@@ -108,10 +118,10 @@ def measure(values, progress=lambda message: None, runner=run_process, collector
         progress(f"正在运行真机配对 {i+1} / {count} · pad0 与 pad{pad}" if pad else
                  "正在用原布局执行 kernel 并校验输出…")
         rec = runner(params, pad, i)
-        if (rec.get("name") != params["preset"] or rec.get("pad") != pad
+        if (rec.get("parameters") != params or rec.get("name") != params["preset"] or rec.get("pad") != pad
                 or rec.get("grid") != params["grid"] or rec.get("block") != params["block"]
                 or rec.get("seed") != 42001+i or not rec.get("output") or not rec.get("cubin")):
-            raise ValueError("真机返回的阶段、启动配置、种子或输出与请求不符。")
+            raise ValueError("真机返回的阶段、参数、启动配置、种子或输出与请求不符。")
         expected_checks = (50 if pad else 1) + int(case["has_reference"])
         if rec.get("checks") != expected_checks or "0" not in rec.get("warmup", {}):
             raise ValueError("实际校验次数或预热记录不完整。")
@@ -128,6 +138,7 @@ def measure(values, progress=lambda message: None, runner=run_process, collector
     else:
         stats["validation"] = "已检查当前核的输出一致性和缓冲区边界。该阶段没有独立参考核。"
     counters = collector(case, params, records[0], progress)
+    report = evidence_report(case, report, counters, records)
     layers = explain(report, counters, stats)
     detail = measured_report(case, report, counters, stats, layers)
     return dict(report, measurement=stats, records=records, counters=counters, layers=layers,
@@ -139,9 +150,10 @@ def profile(values, progress=lambda message: None, collector=collect):
     """Collect counters and validate outputs without running the timing worker."""
     case, params = prepare(values, live=True)
     progress("正在按实际启动配置计算 pad…")
-    report = analyze(params)
+    report = _selection(case, params)
     counters = collector(case, params, None, progress, pad=report["pad"])
     context = dict(device=counters.get("device") or {})
+    report = evidence_report(case, report, counters)
     layers = explain(report, counters, context)
     detail = measured_report(case, report, counters, context, layers)
     return dict(report, counters=counters, layers=layers, four_layers=detail,
@@ -158,7 +170,8 @@ class Jobs:
         self._jobs = {}
 
     def start(self, values, *, profile_only=False):
-        _, params = prepare(values, live=True)
+        case, params = prepare(values, live=True)
+        _selection(case, params)
         with self._lock:
             if any(j["status"] == "running" for j in self._jobs.values()):
                 raise BusyError("已有真机任务在运行，请等待任务结束。")

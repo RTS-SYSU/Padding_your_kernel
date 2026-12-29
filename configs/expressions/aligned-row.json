@@ -1,0 +1,9 @@
+{
+  "matrix": { "rows": 32, "width": 39, "element_bytes": 4, "base": 0 },
+  "grid": [32, 1],
+  "block": [1, 1],
+  "max_pad": 64,
+  "accesses": [
+    { "kind": "ld", "row": "x", "col": "t", "extent": 39 }
+  ]
+}

@@ -269,9 +269,10 @@ def locations(projection, placement):
     needed = -hi if decrease else lo
     side = "baseline" if decrease else "candidate"
     window = "smaller" if decrease else "larger"
-    result.update(direction="fewer" if decrease else "more", required=needed,
-                  window=window, outside_window_min=max(
-                      0, needed - placement["window_repeat_capacity"][window]))
+    result.update(direction="fewer" if decrease else "more", required=needed)
+    if "window_repeat_capacity" in placement:
+        result.update(window=window, outside_window_min=max(
+            0, needed - placement["window_repeat_capacity"][window]))
     if placement["mapping"] is not None:
         result["group_side"] = side
         for label,field in scopes:

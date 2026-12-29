@@ -15,3 +15,4 @@ __pycache__/
 /polybenchGpu/
 /rodinia_3.1/
 *.ncu-rep.tmp
+/node_modules/

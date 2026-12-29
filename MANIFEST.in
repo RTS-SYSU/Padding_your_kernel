@@ -1,4 +1,7 @@
 include README.zh-CN.md CHANGELOG.md CONTRIBUTING.md
-include docs/tool.md
+recursive-include docs *.md *.json
 recursive-include configs *.json
 recursive-include web *.py *.html *.css *.js *.svg
+include package.json package-lock.json tailwind.config.cjs
+recursive-include ui *.css
+include tests/browser_workbench.py tests/workbench.cjs tests/accessibility.cjs

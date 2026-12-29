@@ -1,12 +1,11 @@
 """Offline checks of cache and virtual translation projections on scalar inputs."""
 from collections import Counter
-from dataclasses import replace
 from itertools import permutations
 import json
 import unittest
 
 from padding_your_kernel._core.cache_mapping import (
-    CacheMap, RTX4060TI, access_mapping, masked_mapping, placement,
+    CacheMap, access_mapping, masked_mapping, placement,
 )
 from padding_your_kernel._core.geometry import rectangular
 from padding_your_kernel._core.model import Access, Launch, Matrix, Phase
@@ -36,6 +35,46 @@ def expanded(launch, m):
 
 
 class StaticLayersTests(unittest.TestCase):
+    def test_unordered_group_pressure_ignores_permutations_and_step_boundaries(self):
+        m = Matrix("X", 3, 39)
+        launch = Launch((3,1),(1,1),(0,3,0,1),(Phase(39,(Access(m,"ld","x","t"),)),))
+        kwargs = dict(mapping=CacheMap(1,2,line_bytes=64), slice_capacity=1, by_request=True)
+        expected = access_mapping(launch,"X",1,**kwargs)
+        flat = [req for step in next(expanded(launch,m)) for req in step]
+        for steps in ([flat], [[r] for r in reversed(flat)], [flat[::2],flat[1::2]]):
+            got = masked_mapping(m,1,[steps],**kwargs)
+            self.assertEqual(got["joint_reuse"],expected["joint_reuse"])
+            self.assertEqual(got["equal_size_changes"],expected["equal_size_changes"])
+            self.assertNotIn("adjacent_changes",got)
+            joint = got["joint_reuse"]
+            self.assertEqual(joint["cuts"],1)
+            self.assertFalse(joint["simultaneous_required"])
+            self.assertFalse(joint["order_required"])
+            for side,pad,hist in zip(("baseline","candidate"),(0,1),joint["cta_group_histogram"]):
+                counts = Counter(z for _,op in flat for z in op.touched(pad,32))
+                used = {z // 2 for z in counts}
+                repeat = {z for z,n in counts.items() if n>1}
+                self.assertEqual(hist,[(len(used),sum(counts.values())-len(counts))])
+                self.assertEqual(joint[side]["reuse_sectors"],len(repeat))
+                self.assertEqual(joint[side]["joint_unplaced"],len({z//2 for z in repeat})-1)
+                self.assertEqual(got[side]["positions"],len(flat))
+
+    def test_unordered_interwarp_repeats_stores_and_singletons(self):
+        m = Matrix("A",1,32)
+        def op(kind, col):
+            return WarpOp(m,kind,((0,col),)+(None,)*31)
+        items = [(0,op("ld",0)), (1,op("ld",1)), (1,op("ld",8))]
+        for with_write in (True, False):
+            rows = items+([(1,op("st",24))] if with_write else [])
+            data = masked_mapping(m,1,[[rows]],mapping=CacheMap(4,2,line_bytes=32),by_request=True)
+            self.assertEqual(data["baseline"]["repeat_positions"],0)
+            self.assertEqual(data["baseline"]["cta_repeat_positions"],1)
+            joint = data["joint_reuse"]
+            self.assertEqual(joint["positions"]["common"],1)
+            self.assertTrue(joint["positions"]["forward"]["holds"])
+            self.assertEqual(joint["writes_present"],with_write)
+            self.assertEqual(joint["cta_group_histogram"],None if with_write else [[(1,1)],[(1,1)]])
+
     def test_modulo_tag_deficits_and_peaks_from_byte_addresses(self):
         m = Matrix("X",9,67,base=28)
         phases = (Phase(9,(Access(m,"ld","x","t"),Access(m,"st","x","t",0,24))),
@@ -107,17 +146,17 @@ class StaticLayersTests(unittest.TestCase):
                 self.assertEqual(p["baseline"]["cut_lower"],cuts*(16-line_bytes//32))
                 self.assertEqual(p["baseline"]["certified_repeats"],cuts*16)
 
-    def test_line_validation_and_calibration_scope(self):
+    def test_line_and_mask_validation(self):
         self.assertEqual(CacheMap(2,3,1024).line_bytes,128)
-        self.assertEqual(RTX4060TI.line_bytes,128)
         for size in (0,-32,True,8,63,96.0):
             with self.assertRaises(ValueError):
                 CacheMap(2,1,line_bytes=size)
         with self.assertRaises(ValueError):
             CacheMap(2,1,line_bytes=96,window_bytes=128)
-        for changed in (dict(groups=512),dict(ways=2),dict(line_bytes=64),dict(window_bytes=1<<27)):
-            with self.assertRaises(ValueError):
-                replace(RTX4060TI,**changed)
+        with self.assertRaises(ValueError):
+            CacheMap(4,2,xor_masks=(4,))
+        with self.assertRaises(TypeError):
+            placement([0,1])
 
     def test_rectangular_and_explicit_masked_projections(self):
         for size in (1,2,4,8):
@@ -174,8 +213,6 @@ class StaticLayersTests(unittest.TestCase):
         self.assertIsNone(access_mapping(launch,"A",32)["deficit_changes"])
 
     def test_permutation_unknown_between_windows(self):
-        # Check the calibrated relative map without assuming an absolute group ID.
-        self.assertEqual(RTX4060TI.key(256*128),(0,0x15))
         a, b = (3,1,1,0), (2,1,1,0)
         addresses = [128*(16*w+g+4*i) for w,counts in enumerate((a,b))
                      for g,n in enumerate(counts) for i in range(n)]

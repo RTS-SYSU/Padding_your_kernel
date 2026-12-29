@@ -173,6 +173,14 @@ def _details(row, units, cell, sm, schedulers, capacity, grid):
             cell[key+"_max"] = item[2]
 
 
+def _launch_shape(shape):
+    if not isinstance(shape, (tuple,list)) or not 1 <= len(shape) <= 3 or not all(
+        type(x) is int and x >= 1 for x in shape
+    ):
+        raise ValueError("invalid CUDA launch dimensions")
+    return str(tuple(shape) + (1,) * (3 - len(shape)))
+
+
 def parse_csv(output, case, receipt, order):
     reader = csv.DictReader(line for line in output.splitlines() if line.startswith('"'))
     units = next(reader, {})
@@ -192,14 +200,17 @@ def parse_csv(output, case, receipt, order):
     for index, (p, row) in enumerate(zip(order, rows)):
         if (row.get("ID") != str(index) or row.get("Kernel Name") != case["kernel"]
                 or row.get("Process ID") != str(receipt["pid"])
-                or row.get("Grid Size") != str((*case["grid"], 1))
-                or row.get("Block Size") != str((*case["block"], 1))
+                or row.get("Grid Size") != _launch_shape(case["grid"])
+                or row.get("Block Size") != _launch_shape(case["block"])
                 or row.get("CC") != receipt["device"]["compute_capability"]):
             raise ValueError("NCU 记录与进程、核函数、设备或启动不一致。")
         counts = _fields(row, units)
         counts.update({key: counts["metrics"][metric] for key, (_, _, metric, _) in METRICS.items()})
         counts["passes"] = _value(row, units, PASSES, "pass")
         if counts["passes"] == 1:
+            first, total = (counts["metrics"].get(k+".sum") for k in _CTA.values())
+            if first == prod(case["grid"]) and total is not None and total >= first:
+                counts["restores"] = total - first
             _details(row, units, counts, sm or expected, schedulers, capacity, prod(case["grid"]))
         values[str(p)] = counts
     return values
@@ -274,7 +285,7 @@ def _capture(program, case, params, prior, order, archive):
         errors = [s for s in output.splitlines() if "ERROR" in s or "Error:" in s]
         raise RuntimeError("NCU 采集未完成。" + (" ".join(errors)[:265] or "未返回可验证的核函数记录。"))
     receipt = json.loads(payloads[0])
-    expected = dict(name=params["preset"], seed=42001, grid=params["grid"],
+    expected = dict(parameters=params, name=params["preset"], seed=42001, grid=params["grid"],
                     block=params["block"], pad=pad, checks=skip+len(order), events=[])
     if (any(k not in receipt or receipt[k] != v for k, v in expected.items())
             or list(receipt["warmup"]) != list(map(str, order))
@@ -287,7 +298,7 @@ def _capture(program, case, params, prior, order, archive):
                   or (bases[case["target"]] - params["base"]) % 4096):
         raise ValueError("采集地址与模型基址相位不一致。")
     if prior is not None:
-        keys = ("device", "name", "seed", "grid", "block", "pad", "cubin", "original", "output")
+        keys = ("device", "name", "seed", "grid", "block", "pad", "cubin", "original", "output", "input_sha256")
         if any(receipt.get(k) != prior.get(k) for k in keys):
             raise ValueError("采集时的设备、镜像、输入或输出与基准记录不一致。")
         previous = prior.get("bases") or {}
@@ -321,7 +332,7 @@ def _quality(sample, grid):
     if len(cells) == 2 and any(c["issue"] is None for c in cells):
         issues.append("发射周期缺失，跳过等待与服务量联合检验。")
     elif len(cells) == 2 and cells[0]["issue"] != cells[1]["issue"]:
-        issues.append("两种布局的发射周期不同，跳过等待与服务量联合检验。")
+        issues.append("两种布局的发射周期不同，保留归一化方向，跳过等发射周期的联合检验。")
     return issues
 
 
@@ -392,7 +403,7 @@ def _trend(baseline, candidate):
 
 
 def explain(report, counters, timing):
-    # The static report is cached. Never attach measurements to that object.
+    # Keep the static report separate from the measurements of this run.
     layers = list(report["layers"])
     if report.get("note") and report.get("target"):
         layers[0] = report["note"] + "。" + layers[0]
@@ -417,7 +428,7 @@ def explain(report, counters, timing):
     layers[0] += line(("global_read", "全局读 sector 数"), ("global_write", "全局写 sector 数"))
     layers[1] += line(("l1_miss", "L1 全局读缺失 sector 数"), ("l2_read", "L2 TEX 读 sector 数"),
                       ("l2_miss", "L2 TEX 读缺失 sector 数"))
-    layers[1] += "整核计数包含其他访存，无法单独归给目标矩阵。"
+    layers[1] += "整核计数可能包含辅助访存，目标读缺失需要另证读覆盖。"
     layers[2] += line(("waiting", "长记分牌等待 warp 周期"))
     sources_ok = counters["single_pass"] and all(
         "resources" in c for s in counters["samples"] for c in s["counts"].values())
@@ -433,17 +444,9 @@ def explain(report, counters, timing):
             return result
         trend = _trend(empty("baseline"), empty("candidate"))
         layers[2] += f"调度器活跃但未发射的周期数{trend}。"
-        expected = {"faster": "均下降", "slower": "均上升"}.get(timing.get("direction"))
-        def change(key):
-            return _trend(rows[key]["baseline"], rows[key]["candidate"])
         if "direction" not in timing:
             layers[2] += "仅采硬件计数，未比较执行时间。"
-        elif (expected and change("issue") == "均持平" and
-                expected == trend == change("waiting") == change("l1_miss")):
-            layers[2] += "整核读缺失、等待和未发射周期与计时方向一致，仅支持相关性。"
-        else:
-            layers[2] += "缺失、等待、未发射周期和计时未形成一致的方向证据。"
-        if change("issue") != "均持平":
+        if _trend(rows["issue"]["baseline"], rows["issue"]["candidate"]) != "均持平":
             layers[2] += "发射周期数未确认恒定，不能将变化全部归为等待。"
     elif paired:
         layers[2] += "部分启动未通过单趟或 CTA 核验，分序检查可用证据。"

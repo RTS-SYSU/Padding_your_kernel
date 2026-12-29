@@ -12,6 +12,28 @@ def _integer(value, minimum=0):
     return type(value) is int and value >= minimum
 
 
+@dataclass(frozen=True)
+class Granularity:
+    """Byte intervals used by V and D, independent of warp width and measurements."""
+    sector_bytes: int = 32
+    line_bytes: int = 128
+
+    def __post_init__(self):
+        if not (_integer(self.sector_bytes, 1) and _integer(self.line_bytes, 1)
+                and self.line_bytes % self.sector_bytes == 0):
+            raise ValueError("sector and line sizes must be positive integers, sector must divide line")
+
+    def validate(self, element_bytes, bucket=None):
+        if bucket is None:
+            bucket = self.line_bytes
+        if (not _integer(element_bytes, 1) or self.sector_bytes % element_bytes
+                or not _integer(bucket, 1) or bucket % self.line_bytes):
+            raise ValueError("expected element_bytes | sector_bytes | line_bytes | bucket_bytes")
+
+
+DEFAULT_UNITS = Granularity()
+
+
 def warp_xy(block, cta=(0, 0), warp=0):
     """Global (x, y) for the lanes of one 2-D CUDA warp, before predication."""
     bx, by = block
@@ -44,6 +66,10 @@ class Matrix:
             raise ValueError("unit must contain whole elements")
         return unit//self.element_bytes
 
+    def op(self, kind, lanes, mapping):
+        """Map each (x,y) to (row,col) or None, preserving inactive lane slots."""
+        return WarpOp(self, kind, tuple(mapping(x, y) for x, y in lanes))
+
     def check_positions(self, coords):
         for pos in coords:
             if pos is not None and not (
@@ -66,7 +92,7 @@ class WarpOp:
             raise ValueError("expected one scalar ld/st with 1..32 lane slots")
         self.matrix.check_positions(self.coords)
 
-    def units(self, pad, unit=32):
+    def units(self, pad, unit=DEFAULT_UNITS.sector_bytes):
         """Address interval ID per lane. Distinct IDs give this instruction's count."""
         if not _integer(pad):
             raise ValueError("pad must be a nonnegative integer")
@@ -75,7 +101,7 @@ class WarpOp:
         a, pitch = m.base//m.element_bytes, m.width + pad
         return tuple(None if pos is None else (a+pos[0]*pitch+pos[1])//q for pos in self.coords)
 
-    def touched(self, pad, unit=32):
+    def touched(self, pad, unit=DEFAULT_UNITS.sector_bytes):
         return set(self.units(pad, unit)) - {None}
 
 
@@ -91,7 +117,7 @@ class RequestProfile:
     and at each gap that reaches or passes the next unit boundary. Logical
     order is physical order for every nonnegative pad.
     """
-    def __init__(self, matrix, unit=32):
+    def __init__(self, matrix, unit=DEFAULT_UNITS.sector_bytes):
         self.matrix = matrix
         self.q = matrix.words_per_unit(unit)
         self._fixed = Counter()
@@ -133,3 +159,10 @@ class RequestProfile:
             if (phase + row*pad) % self.q + gap + dr*pad >= self.q:
                 result[kind] += count
         return Requests(result["ld"], result["st"])
+
+    def first_minimum(self, max_pad):
+        """Smallest minimizer of ld+st unit counts only. No performance decision."""
+        if not _integer(max_pad):
+            raise ValueError("max_pad must be a nonnegative integer")
+        # Adding q preserves phases and can only split a cross-row group.
+        return min(range(min(max_pad+1, self.q)), key=lambda p: sum(self.requests(p)))

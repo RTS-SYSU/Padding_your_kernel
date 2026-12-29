@@ -1,0 +1,8 @@
+{
+  "matrix": { "rows": 4096, "width": 4096 },
+  "grid": [8, 1],
+  "block": [512, 1],
+  "accesses": [
+    { "kind": "ld", "row": "x", "col": "t", "extent": 4096 }
+  ]
+}

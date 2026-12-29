@@ -120,6 +120,13 @@ class CounterTests(unittest.TestCase):
                 patch.object(counters,"_capture",side_effect=capture):
             return counters.collect(self.case,self.params,self.prior,lambda *_:None)
 
+    def fixed_pair(self):
+        # This fixture represents the supplied two-pitch receipt. The live
+        # gate is independently tested with real solver outputs in test_access_api.
+        doc = analyze(self.params)
+        self.assertEqual(doc["pad"],16)
+        return dict(doc,pad=64,geometry=dict(flows={}))
+
     def test_second_order_failure_keeps_no_misleading_pair(self):
         first = counters.parse_csv(self._raw_pair(), self.case, self.prior, [0,64])
         result = self.collect([dict(order=[0,64], counts=first), RuntimeError("permission denied")])
@@ -127,7 +134,8 @@ class CounterTests(unittest.TestCase):
         self.assertEqual(result["rows"][0]["baseline"],[0, None])
         self.assertEqual([a["valid"] for a in result["audit"]], [33,33,0,0])
         self.assertIn("permission",result["message"])
-        report = live.profile(self.params, collector=lambda *a, **kw: result)
+        with patch.object(live,"_selection",return_value=self.fixed_pair()):
+            report = live.profile(self.params, collector=lambda *a, **kw: result)
         orders = report["four_layers"]["scheduler"]["orders"]
         self.assertTrue(orders[0]["available"])
         self.assertEqual(orders[1]["reason"], "capture_failed")
@@ -157,7 +165,7 @@ class CounterTests(unittest.TestCase):
 
     def test_profile_no_timing_archive_and_reverse_identity(self):
         def run(order, digest="gpu"):
-            rec = dict(self.prior, name="MVT", grid=[16,1], block=[256,1], checks=3,
+            rec = dict(self.prior, parameters=self.params, name="MVT", grid=[16,1], block=[256,1], checks=3,
                        warmup={str(p):None for p in order}, events=[], seed=42001,
                        cubin=digest, original="source", bases={self.case["target"]:4096}, output={"x":"ok"})
             data = "PYK_PROFILE "+json.dumps(rec)+"\n"+self._raw_pair()
@@ -165,7 +173,8 @@ class CounterTests(unittest.TestCase):
         for digest in ("gpu", "other"):
             with patch.object(counters,"_executable",return_value="ncu"), \
                     patch.object(counters.subprocess,"run",side_effect=[run([0,64]),run([64,0],digest)]) as ncu:
-                report = live.profile(self.params)
+                with patch.object(live,"_selection",return_value=self.fixed_pair()):
+                    report = live.profile(self.params)
             self.assertNotIn("measurement", report)
             self.assertNotIn("records", report)
             self.assertEqual(ncu.call_count,2)
@@ -189,7 +198,8 @@ class CounterTests(unittest.TestCase):
     def test_unavailable_counters_and_failed_archive(self):
         with patch.object(counters,"_executable",side_effect=RuntimeError("no ncu")), \
                 patch.object(Path,"mkdir",side_effect=OSError("read only")):
-            report = live.profile(self.params)
+            with patch.object(live,"_selection",return_value=self.fixed_pair()):
+                report = live.profile(self.params)
         data = report["counters"]
         self.assertEqual(data["status"], "unavailable")
         self.assertIn("read only",data["archive_error"])
@@ -206,27 +216,35 @@ class CounterTests(unittest.TestCase):
             return dict(order=order,counts={"0":before,"64":after})
         result = self.collect(capture)
         self.assertEqual(result["status"],"ok")
-        static = analyze(self.params)
+        static = self.fixed_pair()
         texts = counters.explain(static,result,dict(direction="faster"))
-        self.assertIn("仅支持相关性",texts[2])
+        from padding_your_kernel.layers import measured_report
+        timing = dict(direction="faster")
+        detail = measured_report(self.case, static, result, timing, texts)
+        self.assertEqual(detail["wait_summary"]["strict_support"],2)
+        self.assertIn("仅作相关性解释",texts[2])
         self.assertIn("变化不一致",texts[3])
-        self.assertNotIn("仅支持相关性",static["layers"][2])
+        self.assertNotIn("仅作相关性解释",static["layers"][2])
         del result["samples"][0]["counts"]["0"]["resources"]
-        self.assertNotIn("仅支持相关性",counters.explain(static,result,dict(direction="faster"))[2])
-        result["single_pass"] = False
-        self.assertNotIn("仅支持相关性",counters.explain(static,result,dict(direction="faster"))[2])
+        detail = measured_report(self.case, static, result, timing, list(static["layers"]))
+        self.assertEqual(detail["wait_summary"]["support"],1)
+        result["samples"][1]["counts"]["0"]["passes"] = 2
+        detail = measured_report(self.case, static, result, timing, list(static["layers"]))
+        self.assertEqual(detail["wait_summary"]["support"],0)
 
     def test_profile_batch_uses_all_defaults_and_keeps_failures(self):
         def fake(values, progress):
             self.assertEqual(list(values), ["preset"])
-            if values["preset"] == "BICG":
+            if values["preset"] == "3DCONV":
                 raise RuntimeError("no device")
             return dict(counters=dict(status="ok", message="done", rows=[], samples=[]))
         with patch.object(live,"profile",side_effect=fake), patch.object(cli,"_progress"):
             rows = cli._profile_all()
         self.assertEqual([r["preset"] for r in rows], list(cli.presets()))
         self.assertEqual(len(rows), 44)
-        self.assertEqual([r["preset"] for r in rows if r["status"] != "ok"], ["BICG"])
+        self.assertEqual([r["preset"] for r in rows if r["status"] == "error"], ["3DCONV"])
+        self.assertEqual(sum(r["status"]=="skipped" for r in rows),0)
+        self.assertEqual(sum(r["status"]=="ok" for r in rows),43)
         self.assertFalse(any("samples" in r for r in rows))
 
     def test_profile_batch_rejects_overrides(self):
@@ -246,3 +264,64 @@ class CounterTests(unittest.TestCase):
         self.assertEqual(result["rows"][0]["baseline"],[0])
         self.assertFalse(result["rows"][0]["candidate"])
         self.assertNotIn("均下降","".join(counters.explain(analyze(self.params),result,{})))
+
+
+    def test_diagnose_reopens_both_order_formats_and_binds_projection(self):
+        from padding_your_kernel.diagnostics import diagnose
+        from hashlib import sha256
+
+        folder = Path(os.environ["PYK_CAPTURE_DIR"])
+        raw = self._raw_pair({counters.METRICS["global_read"][2]:8,
+                              counters.METRICS["l1_miss"][2]:2})
+        rec = dict(self.prior,seed=12,name="MVT",kernel="mvt_kernel1",grid=[16,1],block=[256,1],
+                   cubin="d"*64,input_sha256={"A":"f"*64},output={"A":"a"*64},checks=2,
+                   bases={"A":4096},target="A",events=[],warmup={"0":None,"64":None},
+                   profile_order=[0,64])
+        f,r = folder/"f.log",folder/"r.log"
+        f.write_bytes(("CHECKED "+json.dumps(rec)+"\n"+raw).encode())
+        rec.update(warmup={"64":None,"0":None},profile_order=[64,0],bases={"A":8192})
+        r.write_bytes(("PYK_PROFILE "+json.dumps(rec)+"\n").encode())
+        r.with_suffix(".csv").write_bytes(raw.encode())
+        report = diagnose([r,f])
+        self.assertFalse(report["contrast"]["equal_bases"])
+        self.assertEqual(report["orders"]["forward"]["counters"]["global_read"],[0,8])
+        self.assertEqual(report["orders"]["reverse"]["counters"]["global_read"],[8,0])
+        self.assertNotIn("count",report["orders"]["forward"])
+        hashes = dict(log_sha256=sha256(f.read_bytes()).hexdigest())
+        proj = dict(cubin=rec["cubin"],pad=64,orders={
+            "forward":dict(hashes=hashes,source="separate enumeration",
+                           issued={"0":[0,0,0,0],"64":[8,0,0,0]})})
+        report = diagnose([f],projection=proj)
+        self.assertEqual(report["orders"]["forward"]["source_excluded"],"no_target_read")
+        with self.assertRaisesRegex(ValueError,"duplicate capture"):
+            diagnose([f,f])
+        with self.assertRaisesRegex(ValueError,"binary"):
+            diagnose([f],projection=dict(proj,cubin="e"*64))
+        with self.assertRaisesRegex(ValueError,"absent"):
+            diagnose([r],projection=proj)
+        f.write_bytes(f.read_bytes()+b"\n")
+        with self.assertRaisesRegex(ValueError,"hashes"):
+            diagnose([f],projection=proj)
+        for bad in (dict(bases={"A":0}),dict(bases={"A":4096,"B":8192}),
+                    dict(input_sha256={"A":"f"*64,"B":"e"*64}),
+                    dict(output={"B":"a"*64})):
+            r.write_bytes(("PYK_PROFILE "+json.dumps(dict(rec,**bad))+"\n").encode())
+            with self.assertRaisesRegex(ValueError,"incomplete"):
+                diagnose([r])
+        rec["input_sha256"] = {"A":"1"*64}
+        r.write_bytes(("PYK_PROFILE "+json.dumps(rec)+"\n").encode())
+        with self.assertRaisesRegex(ValueError,"input_sha256"):
+            diagnose([f,r])
+        rec["profile_order"] = [0,64]
+        r.write_bytes(("PYK_PROFILE "+json.dumps(rec)+"\n").encode())
+        with self.assertRaisesRegex(ValueError,"order"):
+            diagnose([r])
+
+    def test_actual_three_dimensional_launch(self):
+        case = dict(self.case,grid=[2,4,2],block=[8,16,2])
+        raw = self._raw_pair().replace("(16, 1, 1)","(2, 4, 2)").replace("(256, 1, 1)","(8, 16, 2)")
+        counts = counters.parse_csv(raw,case,self.prior,[0,64])
+        self.assertEqual(counts["0"]["restores"],0)
+        for grid in ([2,4,1],[2,4],[True,4,2],[2,4,2,1]):
+            with self.assertRaises(ValueError):
+                counters.parse_csv(raw,dict(case,grid=grid),self.prior,[0,64])

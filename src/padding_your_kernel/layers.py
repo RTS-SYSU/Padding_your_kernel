@@ -3,39 +3,50 @@ from math import prod
 
 from ._core.bounds import _integer, _difference, check
 from ._core.cache_bounds import attribution, locations, _supply
-from ._core.cache_mapping import CacheMap, RTX4060TI, access_mapping, masked_mapping
+from ._core.cache_mapping import CacheMap, access_mapping, masked_mapping
 from ._core.model import Matrix
 from ._core.scheduler import scheduler_report
 from ._core.service import distribution, service_report
 from ._core.translation import translation_report, masked_translation, _conditions
-from .analysis import _blocks, _rectangular, CAPACITY
-
-
-CALIBRATED_XOR = "l1_xor_256x4_128b"
+from .analysis import _blocks, _bound
+from .order_consistency import across_orders
+from .live_wait import link as link_wait
+from .evidence import analyze_order, read_box, order_contrast, order_envelope
+from ._core.certify.competition import describe_joint, describe_pressure, outside_pair
 
 
 def _mapping_config(value):
-    if value in (CALIBRATED_XOR, "rtx4060ti"):
-        return CALIBRATED_XOR
     fields = {"indexing", "groups", "ways", "line_bytes"}
-    check(isinstance(value, dict) and value.keys() == fields and value["indexing"] == "modulo",
+    check(isinstance(value, dict) and fields <= value.keys() <= fields | {"slices"} and value["indexing"] == "modulo",
           "自定义缓存请指定 modulo 取模映射、组数、路数和缓存行大小。")
     check(_integer(value["groups"],1) and _integer(value["ways"],1),
           "缓存组数和路数必须是正整数。")
     check(_integer(value["line_bytes"],32) and value["line_bytes"] % 32 == 0,
           "缓存行大小必须是 32 B 的正整数倍。")
+    n = value.get("slices", 1)
+    check(_integer(n,1) and n <= min(2048, value["groups"]) and n & (n-1) == 0 and value["groups"] % n == 0,
+          "自定义分片数须为不超过 2048 的 2 的幂且能整除组数。")
     return dict(value)
 
 
 def validate_conditions(value):
     """Validate before starting a worker. None of these values enter the selector."""
-    allowed = {"mapping", "supply", "translation", "fixed_warp_assignment", "target_read_coverage"}
+    allowed = {"mapping", "slice_capacity", "eviction_min", "supply", "translation", "fixed_warp_assignment", "target_read_coverage"}
     check(isinstance(value, dict) and not value.keys()-allowed, "未知四层解释条件。")
     opts = dict(value)
     for key in ("fixed_warp_assignment", "target_read_coverage"):
         check(type(opts.get(key, False)) is bool, key+" 需要布尔值。")
     if "mapping" in opts:
         opts["mapping"] = _mapping_config(opts["mapping"])
+    if "slice_capacity" in opts:
+        check("mapping" in opts and _integer(opts["slice_capacity"],1),
+              "每片可用行数须为正整数，并需指定组映射。")
+    if "eviction_min" in opts:
+        cfg = opts.get("mapping")
+        ways = (cfg or {}).get("ways",0)
+        check(opts.get("target_read_coverage") and _integer(opts["eviction_min"],1)
+              and opts["eviction_min"] <= ways,
+              "替换条件需启用组映射与目标读覆盖，最少同组异标签数应在 1 到组路数之间。")
     if "translation" in opts:
         opts["translation"] = _conditions(opts["translation"])
     if "supply" in opts:
@@ -48,28 +59,37 @@ def _projection(case, report, base, source, kind):
     """One projection for the actual base. Never use timing bases for profiles."""
     target, pad = case["target"], report["pad"]
     matrix = Matrix(target, *case["shape"], base=base)
-    explicit = isinstance(case["ops"], str) and case["ops"] != "rgb"
+    explicit = report["projection"]["masked"]
     if explicit:
-        steps = (ops for ops,_ in _blocks(case, matrix, representatives=False))
+        steps = _blocks(case, matrix)
         args = (matrix, pad, steps)
     else:
-        args = (_rectangular(case, matrix), target, pad)
+        launch, _ = _bound(case, matrix)
+        args = (launch, target, pad)
     if kind == "mapping":
         project = masked_mapping if explicit else access_mapping
         cfg = report["four_layers"]["conditions"]["mapping"]
-        calibrated = cfg == CALIBRATED_XOR
-        mapping = RTX4060TI if calibrated else CacheMap(
-            groups=cfg["groups"], ways=cfg["ways"], line_bytes=cfg["line_bytes"])
-        data = project(*args, mapping=mapping, base=base)
-        data["mapping"]["indexing"] = "relative_xor" if calibrated else "modulo"
-        # The frozen selector always uses 128 B. Only compare like-sized windows.
+        mapping = CacheMap(
+            groups=cfg["groups"], ways=cfg["ways"], line_bytes=cfg["line_bytes"],
+            slice_masks=tuple(1<<i for i in range(cfg.get("slices",1).bit_length()-1)))
+        capacity = report["four_layers"]["conditions"].get("slice_capacity")
+        data = project(*args, mapping=mapping, base=base, slice_capacity=capacity, by_request=True)
+        if source == "profile" and "eviction_min" in report["four_layers"]["conditions"]:
+            hist = data["joint_reuse"]["cta_group_histogram"]
+            if hist is not None:
+                for name, row in zip(("baseline", "candidate"), hist, strict=True):
+                    check(sum(n for _, n in row) == data[name]["cta_repeat_positions"],
+                          "同组标签直方图与块内重复位置数不符。")
+                data["own_group_histogram"] = hist
+        data["mapping"]["slices"] = 1 << len(mapping.slice_masks)
+        data["mapping"]["indexing"] = "modulo"
+        # Unit occurrences and the order-free repeated support share the same coordinates.
         for i, side in enumerate(("baseline", "candidate")):
             flow = report["geometry"]["flows"]["ld"]["32"][side]
             v = data[side]
             check(v["repeat_positions"] == flow["within_warp"] and
                   v["cta_repeat_positions"] == flow["within_warp"]+flow["across_warps_in_block"] and
-                  v["first_positions"]+v["repeat_positions"] == flow["touches"] and
-                  (mapping.line_bytes != 128 or v["adjacent"]["peak_bytes"] == report["peak_bytes"][i]),
+                  v["first_positions"]+v["repeat_positions"] == flow["touches"],
                   "组映射与读窗口或复用位置不一致。")
     else:
         project = masked_translation if explicit else translation_report
@@ -81,16 +101,13 @@ def _mapping_text(p):
     e = p["equal_size_changes"]
     n = sum(e.values())
     cfg = p["mapping"]
-    mode = "相对异或" if cfg["indexing"] == "relative_xor" else "取模"
+    mode = "取模"
     size = cfg["line_bytes"]
-    extra = ""
-    if size != 128:
-        a,b = (p[side]["adjacent"]["peak_bytes"] for side in ("baseline","candidate"))
-        extra = f"按 {size} B 行计算的相邻读窗口峰值为 {a:,} → {b:,} B，选值 Q 仍按 128 B 行计算。"
-    return (f"按 L1 缓存 {cfg['groups']:,} 组、{cfg['ways']:,} 路组相联、每行 {size:,} B "
-            f"的{mode}映射假设，{extra}在 {n:,} 个等足迹步骤中，"
-            f"标签容量缺口变小 {e['smaller']:,} 步、变大 {e['larger']:,} 步、"
-            f"未定 {e['unresolved']:,} 步。缺口不等于实测缺失。")
+    extra = describe_pressure(p.get("instruction_pressure")) + describe_joint(p.get("joint_reuse"))
+    return (f"按 L1 缓存 {cfg['groups']:,} 组、{cfg['ways']:,} 路组相联、每行 {size:,} B、{cfg['slices']:,} 个分片"
+            f"的{mode}映射假设，{extra}在 {n:,} 个等足迹请求中，"
+            f"标签容量缺口变小 {e['smaller']:,} 个、变大 {e['larger']:,} 个、"
+            f"未定 {e['unresolved']:,} 个。缺口不等于实测缺失。")
 
 
 def _translation_text(tr):
@@ -105,10 +122,12 @@ def _translation_text(tr):
 
 
 def static_report(case, report, opts):
-    """Enrich a freshly computed static result, before it enters the static cache."""
+    """Enrich a freshly computed result, after selection."""
     detail = report["four_layers"] = dict(
         conditions=opts, requests={}, cache=dict(placements=[],orders=[]),
         scheduler=dict(orders=[]), service=dict(translations=[],orders=[]))
+    if report["stability"] is not None:
+        detail["cache"]["window_model"] = report.get("window_model", report["stability"]["model"])
     if not report["pad"]:
         detail["reason"] = "same_layout" if report["pad"] == 0 else "no_independent_pitch"
         return
@@ -119,8 +138,7 @@ def static_report(case, report, opts):
         return
     reads = flows["ld"]["32"]
     cache = detail["cache"]
-    cache["peak_bytes"] = report["peak_bytes"]
-    cache["excess_bytes"] = [max(0,n-CAPACITY) for n in report["peak_bytes"]]
+    cache["peak_bounds_bytes"] = report["peak_bounds_bytes"]
     cache["reuse"] = {}
     for side in ("baseline","candidate"):
         r = reads[side]
@@ -135,73 +153,11 @@ def static_report(case, report, opts):
         p = _projection(case, report, base, "launch", "mapping")
         cache["placements"].append(p)
         report["layers"][1] += _mapping_text(p)
+        cache["reuse_positions"] = p["joint_reuse"].get("positions")
     if "translation" in opts:
         tr = _projection(case, report, base, "launch", "translation")
         detail["service"]["translations"].append(tr)
         report["layers"][3] += _translation_text(tr)
-
-
-def pre_run(report):
-    """Compare static demand with pad0 under fixed positive unit costs.
-
-    Only called before measurement, with launch projections. Cache tag deficits
-    can cast doubt on the trend, but cannot stand in for miss counts.
-    """
-    if not report["pad"]:
-        return None  # No comparison, distinct from an inconclusive comparison.
-
-    deltas = {}
-
-    def result(direction, explanation):
-        label = {"faster": "加速", "slower": "减速", "unresolved": "未定"}
-        return dict(direction=direction, verdict=label[direction],
-                    explanation=explanation, delta=deltas)
-
-    def difference(lo, hi):
-        if lo == hi:
-            return ("减少" if lo < 0 else "增加") + f" {abs(lo):,} 次"
-        return f"变化范围为 [{lo:+,}, {hi:+,}] 次"
-
-    evidence = []
-    for kind, flow in report["geometry"]["flows"].items():
-        op = "读" if kind == "ld" else "写"
-        for size in ("32", "128"):
-            change = flow[size]["delta"]["touches"]
-            deltas[f"{kind}_{size}"] = [change, change]
-            if change:
-                evidence.append(f"{size} B {op}触及{difference(change, change)}")
-
-    detail = report["four_layers"]
-    for tr in detail["service"]["translations"]:
-        if "miss_delta" in tr:
-            lo, hi = tr["miss_delta"]
-            deltas["translation_misses"] = [lo, hi]
-            if lo or hi:
-                evidence.append("模型中的翻译缺失" + difference(lo, hi))
-
-    if not evidence:
-        v = report["selection"]
-        if not v["improved"]:
-            return result("unresolved", f"与 pad0 相比，七项访存指标持平，D 从 {report['d0']} 降至 {v['min_excess']}。"
-                          "仅凭地址分布变化无法判断快慢。")
-        return result("unresolved", "与 pad0 相比，逐指令读写触及次数不变，现有条件不足以判断快慢。")
-
-    summary = "与 pad0 相比，" + "，".join(evidence) + "。"
-    lower, upper = zip(*deltas.values())
-    if max(upper) <= 0 and min(upper) < 0:
-        direction, opposed = "faster", "larger"
-    elif min(lower) >= 0 and max(lower) > 0:
-        direction, opposed = "slower", "smaller"
-    else:
-        return result("unresolved", summary + "指标方向冲突或差值区间不足以确定方向。")
-
-    for placement in detail["cache"]["placements"]:
-        for key in ("deficit_changes", "adjacent_changes"):
-            changes = placement[key]
-            if changes[opposed] or changes["unresolved"]:
-                return result("unresolved", summary + "缓存组容量缺口可能朝相反方向变化。")
-
-    return result(direction, summary + "假设目标访存主导耗时，各项单位代价为正且不变。")
 
 
 def _cache_order(name, cells, flows, opts, placement):
@@ -217,12 +173,17 @@ def _cache_order(name, cells, flows, opts, placement):
         n = read[side]["touches"]
         if not (_integer(total) and _integer(miss) and n <= total and miss <= total):
             return dict(order=name, excluded=["incompatible_or_missing_read_counts"])
-        cache[key] = dict(l1_miss=miss,target_l1_miss=[max(0,miss-(total-n)),min(n,miss)])
+        cache[key] = dict(l1_miss=miss,target_l1_miss=read_box(total, n, miss))
     cache["delta"] = dict(target_l1_miss=_difference(
         cache["baseline"]["target_l1_miss"],cache["compared"]["target_l1_miss"]))
     result = attribution(dict(order=name,cache=cache),flows,supply=opts.get("supply"))
     result["requires_target_read_coverage"] = True
     if placement is not None:
+        if "eviction_min" in opts:
+            result["outside"] = outside_pair(placement.get("own_group_histogram"), opts["eviction_min"],
+                                             cache, flows)
+            if result["outside"] is None:
+                result["outside_reason"] = "read_only_coverage_required"
         for key in ("counts","conditional"):
             if key in result and result[key].get("status","ok")=="ok":
                 result[key]["locations"] = locations(result[key],placement)
@@ -232,8 +193,8 @@ def _cache_order(name, cells, flows, opts, placement):
 def _execution(name, cells, grid, warps, fixed):
     x,y = cells
     for cell in cells:
-        b,j,a,l = (cell.get(k) for k in ("active","issue","warps","waiting"))
-        if not (all(_integer(t) for t in (b,j,a,l)) and 0 < j <= b <= a and a-l >= j):
+        b,j,a,waiting = (cell.get(k) for k in ("active","issue","warps","waiting"))
+        if not (all(_integer(t) for t in (b,j,a,waiting)) and 0 < j <= b <= a and a-waiting >= j):
             return dict(order=name,available=False,reason="invalid_execution_totals")
     if x["issue"] != y["issue"]:
         return dict(order=name,available=False,reason="issue_mismatch")
@@ -274,6 +235,11 @@ def _service(name, cells, sched, cache, direction, tr):
         return dict(result,reason="execution_excluded")
     if direction != "slower":
         return dict(result,reason="no_confirmed_slowdown")
+    if cache.get("excluded") not in (None, ["no_target_read"]):
+        return dict(result, reason="cache_excluded")
+    if any(not _integer(c.get("global_read")) or not _integer(c.get("l1_miss"))
+           or c["l1_miss"] > c["global_read"] for c in cells):
+        return dict(result, reason="cache_excluded")
     bounds = cache.get("counts",{}).get("target_delta")
     if bounds and bounds[0] > 0 and min(sched["changes"].values()) > 0:
         return dict(result,reason="joint_under_target_coverage")
@@ -289,8 +255,12 @@ def _service(name, cells, sched, cache, direction, tr):
 
 def _source_error(cells, grid):
     for cell in cells:
-        if cell.get("passes") != 1:
+        if not _integer(cell.get("passes")) or cell["passes"] != 1:
             return "single_pass_unverified"
+        if "restores" in cell and not _integer(cell["restores"]):
+            return "cta_counts_unverified"
+        if _integer(cell.get("restores"), 1):
+            return "cta_restored"
         resources = cell.get("resources",{})
         if (any(resources.get(k) != grid for k in ("first","total")) or
             any(not _integer(resources.get(k),1) or resources[k] > grid
@@ -299,26 +269,60 @@ def _source_error(cells, grid):
     return None
 
 
+def evidence_report(case, report, counters, records=()):
+    """Only use identities in this run. No table of previous binary projections."""
+    images = {item.get("cubin") for item in records}
+    if records and (len(images) != 1 or not all(images)):
+        raise ValueError("本次计时的二进制身份缺失或不一致。")
+    info = dict(report, layers=list(report["layers"]), timing_image=next(iter(images), None))
+    if report.get("pad") and any("events" in item for item in records):
+        from .live import summarize
+        from .timing_bounds import sensitivity
+
+        pad = report["pad"]
+        direction = summarize(pad, records)["direction"]
+        info["timing_sensitivity"] = sensitivity(pad, records, direction)
+    return info
+
+
+def _identity(report, samples):
+    expected = report.get("timing_image")
+    if not expected:
+        return "scalar_maps"
+    found = [s.get("cubin") for s in samples if not s.get("error")]
+    if any(x and x != expected for x in found):
+        return "different"
+    return "match" if found and all(found) else "unverified"
+
+
 def measured_report(case, report, counters, timing, layers):
-    """Attach independent order evidence without mutating a cached static report."""
+    """Attach independent order evidence without mutating the static report."""
     base = report["four_layers"]
     if not report["pad"] or counters["status"] == "unavailable":
         return base
     opts = base["conditions"]
+    image = _identity(report, counters.get("samples", ()))
+    if image in ("different", "unverified"):
+        layers[0] += "部分剖析镜像与本次计时镜像不同或未核实，对应顺序只保留整核计数。"
     cache = dict(base["cache"],placements=list(base["cache"]["placements"]),orders=[])
     scheduler = dict(orders=[])
     service = dict(orders=[],translations=list(base["service"]["translations"]))
-    detail = dict(base,cache=cache,scheduler=scheduler,service=service)
+    detail = dict(base,cache=cache,scheduler=scheduler,service=service, image_check=image)
     grid = prod(case["grid"])
     warps = (prod(case["block"])+31)//32
     pad = report["pad"]
     flows = report["geometry"]["flows"]
-    device = timing.get("device",{}).get("device","").removeprefix("NVIDIA ")
     indices = {}
+    observations, eligible = [], []
+    detail["orders"] = observations
     for expected,sample in zip(([0,pad],[pad,0]),counters["samples"],strict=True):
         check(sample["order"] == expected,"计数顺序与布局不符。")
         name = "forward" if expected[0]==0 else "reverse"
+        observation = dict(order=name, bases=sample.get("bases"), cubin=sample.get("cubin"),
+                           input_sha256=sample.get("input_sha256"))
+        observations.append(observation)
         if sample.get("error"):
+            observation.update(excluded="capture_failed")
             cache["orders"].append(dict(order=name,excluded=["capture_failed"]))
             scheduler["orders"].append(dict(order=name,available=False,reason="capture_failed"))
             service["orders"].append(dict(order=name,reason="capture_failed"))
@@ -327,11 +331,37 @@ def measured_report(case, report, counters, timing, layers):
         cells = [sample["counts"][str(i)] for i in (0,pad)]
         error = _source_error(cells,grid)
         prefix = " "+_order(name)+" "
+        sample_image = _identity(report, [sample])
+        invalid = {"different":"instruction_image_mismatch",
+                   "unverified":"instruction_image_unverified"}.get(sample_image)
+        exclusion = error or invalid
+        if exclusion:
+            observation.update(excluded=exclusion)
+        else:
+            eligible.append((cells, sample))
+        observation["restores"] = [c.get("restores", 0 if "resources" in c else None) for c in cells]
+        observation["image_check"] = sample_image
+        observation["global"] = {k:[c.get(k) for c in cells] for k in ("global_read", "global_write")}
+        observation["target_logical"] = {
+            k:[f["32"][s]["touches"] for s in ("baseline", "candidate")]
+            for k, f in flows.items()
+        }
+        observation["issued_totals_verified"] = None
+        # _source_error already checked first == total == grid for both cells
+        # when a legacy record has no explicit restore field.
+        checked = [dict(c, restores=c.get("restores",0)) for c in cells] if not error else cells
+        test = analyze_order(checked,timing.get("direction"),excluded=exclusion)
+        waiting = observation["wait"] = test["wait"]
+        observation["count_hypotheses"] = {k:v for k,v in test.items() if k != "wait"}
+        if "whole" in test:
+            decision = "相容" if test["whole"]["total"]["joint"] else "不相容"
+            layers[2] += (prefix+f"两项等待观测与整核读写、发射、L1 读缺失的非负次线性计数模型{decision}。"
+                          "缺少独立指令投影，目标来源未定。")
         if error:
             cache["orders"].append(dict(order=name,excluded=[error]))
             scheduler["orders"].append(dict(order=name,available=False,reason=error))
             service["orders"].append(dict(order=name,reason=error))
-            reason = "单趟采集未确认" if error == "single_pass_unverified" else "CTA 计数未通过核验"
+            reason = {"single_pass_unverified":"单趟采集未确认", "cta_restored":"存在 CTA 恢复"}.get(error, "CTA 计数未通过核验")
             layers[2] += prefix+reason+"，仅保留整核分项观测。"
             continue
 
@@ -339,17 +369,14 @@ def measured_report(case, report, counters, timing, layers):
         actual = _integer(address,1) and (address-case["base"])%4096 == 0
         projection = tr = None
         tags = {}
-        if "ld" in flows:
+        usable = not invalid
+        if "ld" in flows and usable:
             for key,items,field,level in (("mapping",cache["placements"],"placement",1),
                                           ("translation",service["translations"],"translation_index",3)):
                 if key not in opts:
                     continue
                 if not actual:
                     layers[level] += prefix+"缺少相位一致的剖析基址，仅保留静态地址结果。"
-                    continue
-                if (key=="mapping" and opts[key] == CALIBRATED_XOR and
-                        device != "GeForce RTX 4060 Ti"):
-                    layers[1] += prefix+"未核实设备与组映射匹配，仅保留静态假设。"
                     continue
                 if (key,address) not in indices:
                     data = _projection(case,report,address,"profile",key)
@@ -363,31 +390,101 @@ def measured_report(case, report, counters, timing, layers):
                     tr = items[i]
                     layers[3] += prefix+"剖析基址下，"+_translation_text(tr)
 
-        if opts.get("target_read_coverage") and not actual and "ld" in flows:
+        if not usable:
+            error = "instruction_image_mismatch" if sample_image == "different" else "instruction_image_unverified"
+            row = dict(order=name, excluded=[error])
+        elif opts.get("target_read_coverage") and not actual and "ld" in flows:
             row = dict(order=name,excluded=["profile_base_unverified"])
         else:
             row = _cache_order(name,cells,flows,opts,projection)
+        row["image_check"] = sample_image
         if "placement" in tags:
             row["placement"] = tags["placement"]
         if "counts" in row:
             counts = row["counts"]
+            observation["target_delta"] = counts["target_delta"]
             layers[1] += (prefix+f"假设目标读覆盖准确，目标缺失差界 {counts['target_delta']}，"
                           f"warp 内首次 {counts['first_delta']}，重复 {counts['repeat_delta']}。")
+            if row.get("outside"):
+                old, new = (row["outside"][s]["external_gaps_min"] for s in ("baseline","candidate"))
+                layers[1] += (f"假设返回时填充并刷新、仅同组替换可失效，至少 {old:,} → {new:,} 个"
+                              "重复间隙需要本块目标标签以外的同组竞争者。")
             if "conditional" in row:
                 c = row["conditional"]
                 layers[1] += (f"加入初态与供数条件后重复缺失差界 {c['repeat_delta']}。"
                               if c["status"]=="ok" else "供数条件与观测不相容或依据不足。")
+        elif not usable:
+            layers[1] += prefix+"指令镜像未匹配，保留整核计数，目标缺失未定。"
         elif opts.get("target_read_coverage") and "ld" in flows:
             layers[1] += prefix+"剖析基址或全局读计数未通过检查，目标缺失未定。"
         cache["orders"].append(row)
-        sched = _execution(name,cells,grid,warps,opts.get("fixed_warp_assignment",False))
+        sched = (_execution(name,cells,grid,warps,opts.get("fixed_warp_assignment",False))
+                 if usable else dict(order=name,available=False,reason=invalid))
+        if "sign" in waiting and not exclusion:
+            labels = {1:"同增", -1:"同减", 0:"未严格同向"}
+            layers[2] += prefix+"未发射周期、长等待及各自按发射周期归一化的变化"+labels[waiting["sign"]]+"。"
         scheduler["orders"].append(sched)
         if sched.get("reason") in ("issue_mismatch","invalid_execution_totals","invalid_scheduler_data"):
-            layers[2] += prefix+"执行计数未通过同序检查，跳过等待与服务量联合检验。"
+            layers[2] += prefix+"未满足等发射周期下的联合检验条件。"
         diag = _service(name,cells,sched,row,timing.get("direction"),tr)
         if "translation_index" in tags:
             diag["translation_index"] = tags["translation_index"]
         service["orders"].append(diag)
+    waits = [x["wait"] for x in observations if "wait" in x]
+    support = sum(w["support"] for w in waits)
+    strict = sum(w["strict_support"] for w in waits)
+    directed = timing.get("direction") in ("slower", "faster")
+    detail["wait_summary"] = dict(directed=directed, support=support, strict_support=strict,
+                                  eligible=sum("excluded" not in w for w in waits))
+    if directed:
+        layers[2] += f"与耗时方向一致的采集顺序有 {support}/2 个，其中发射周期相等的有 {strict} 个。仅作相关性解释。"
+    else:
+        layers[2] += "没有明确的计时方向，不能据等待变化判断快慢。"
+    if len(eligible) == 2:
+        (x, a), (y, b) = eligible
+        keys = ("device", "name", "seed", "grid", "block", "pad", "cubin", "input_sha256", "output")
+        if all(k in a and a[k] is not None and a[k] == b.get(k) for k in keys) and a["input_sha256"] and a["cubin"]:
+            same = a["bases"] == b["bases"] if a.get("bases") and b.get("bases") else None
+            if same and (not isinstance(a["input_sha256"],dict)
+                    or set(a["bases"])!=set(a["input_sha256"])
+                    or any(not _integer(v,1) or v>=2**64 for v in a["bases"].values())):
+                same=None
+            comparison = order_contrast(x, y)
+            envelope = order_envelope(x,y,equal_bases=same)
+            detail["order_comparison"] = dict(equal_bases=same, metrics=comparison, envelope=envelope)
+            if "M" in envelope["opposite"]:
+                layers[1] += " 两序 L1 读缺失变化反号，未得到稳定方向。"
+            if any(k in envelope["opposite"] for k in ("E","L","E/J","L/J")):
+                layers[2] += " 至少一项等待指标在两序中反号，稳定方向未定。"
+            if same is not True:
+                layers[3] += "正逆序基址不同或未经核实，采集先后差可能混入地址差异。"
+            if "dram_write" in comparison:
+                change = comparison["dram_write"]
+                later = change["later_minus_first"]
+                layers[3] += f"同布局后采减先采的 DRAM 写字节数为 {later}（原布局、候选）。"
+                if change["opposite"]:
+                    layers[3] += "两序布局差反号，不能据此判定稳定的写流量方向。"
+        else:
+            detail["order_comparison"] = dict(excluded="run_identity_unverified")
+    else:
+        detail["order_comparison"] = dict(excluded="two_eligible_orders_required")
+    link = detail["wait_link"] = link_wait(report, counters["samples"], detail)
+    for k, item in link["orders"].items():
+        if "fields" in item:
+            lo, hi = item["fields"]["X"]["delta"]
+            layers[2] += (f" {_order(k)}至少两个 warp 同时活跃且全部长等待的调度器周期差"
+                          f"在 [{lo:,}, {hi:,}] 内。")
+    if link["joint"].get("X", {}).get("direction") == "opposite":
+        layers[2] += " 两序同时等待的方向相反，不能合并。"
+    joined = {r["order"]: r.get("count_hypotheses",{}) for r in observations}
+    shared = across_orders(joined, equal_bases=detail["order_comparison"].get("equal_bases"))
+    detail["common_response"] = shared
+    if "whole" in shared:
+        test = shared["whole"]["models"]["total"]
+        if not test["equal_input_compatible"]:
+            layers[2] += " 同样的发射、整核读写和缺失计数对应不同等待观测。只用这些量无法给出无波动的共同解释。"
+        elif not test["compatible"]:
+            layers[2] += " 四个观测无法同时满足只用发射、整核读写和缺失计数的共同单调解释。"
     layers[2] += "".join(_scheduler_lines(scheduler))
     layers[3] += "".join(_service_lines(service))
     return detail

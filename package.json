@@ -1,0 +1,13 @@
+{
+  "name": "padding-your-kernel-workbench",
+  "private": true,
+  "scripts": {
+    "build:css": "tailwindcss -c tailwind.config.cjs -i ui/workbench.css -o web/style.css --minify",
+    "test:browser": "python tests/browser_workbench.py"
+  },
+  "devDependencies": {
+    "axe-core": "4.10.3",
+    "playwright": "1.56.1",
+    "tailwindcss": "3.4.17"
+  }
+}

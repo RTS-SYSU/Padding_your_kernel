@@ -10,13 +10,22 @@ from threading import Lock
 from urllib.parse import urlsplit
 
 from .live import BusyError, Jobs
-from .model import analyze, presets, VERSION
+from .model import analyze, presets, export_accesses, is_expression, VERSION
+from ._core.access_input import MaskedLaunch, parse_description
+from ._core.scalar_maps import grouped
+from ._core.index_demand import canonical
+from ._core.map_io import loads, normalize_base
+from ._core.parametric import _integer
 
 PACKAGE = Path(__file__).resolve().parent
 WEB = PACKAGE / "web"
 if not WEB.is_dir():
     WEB = PACKAGE.parents[1] / "web"
-ASSETS = {"app.js":"text/javascript; charset=utf-8", "style.css":"text/css; charset=utf-8",
+ASSETS = {"evidence.js":"text/javascript; charset=utf-8", "evidence.css":"text/css; charset=utf-8",
+          "workspace.js":"text/javascript; charset=utf-8", "layout.js":"text/javascript; charset=utf-8",
+          "observations.js":"text/javascript; charset=utf-8",
+          "audit.js":"text/javascript; charset=utf-8", "app.js":"text/javascript; charset=utf-8", "style.css":"text/css; charset=utf-8",
+          "launch.js":"text/javascript; charset=utf-8",
           "experiment.css":"text/css; charset=utf-8", "mark.svg":"image/svg+xml"}
 
 
@@ -30,6 +39,42 @@ def exact_json(value):
             return [encode(v) for v in x]
         return x
     return json.dumps(encode(value), ensure_ascii=False, allow_nan=False).replace("<","\\u003c")
+
+
+def _interactive_maps(values):
+    """Validate anonymous inputs before any enumerations in the loopback service."""
+    if not is_expression(values):
+        raise ValueError("自定义选值需要 matrix、grid、block 和 accesses。")
+    values = normalize_base(values)
+    budget = values.get("max_pad", 64)
+    if not _integer(budget) or budget > 64:
+        raise ValueError("网页补量上限应为 0 到 64 之间的整数。")
+    data = {k: values[k] for k in ("matrix", "grid", "block", "domain", "accesses") if k in values}
+    line = values.get("line_bytes", 128)
+    if not _integer(line,1) or line > 4096:
+        raise ValueError("网页单个缓存行上限为 4096 B，更大粒度请用离线接口。")
+    if "geometries" in values:
+        # Apply the same interactive expansion budgets as for maps/threads
+        # to distinct declarations and their aggregate line-slot count.
+        # Reject the whole request, never truncate a declaration.
+        declared = canonical(values["geometries"])
+        if len(declared) > 32 or sum(g.groups * g.ways for g in declared) > 2**24:
+            raise ValueError("硬件声明超过网页展开上限，请使用命令行静态分析。")
+    parts = grouped(data)
+    launch, matrix = parse_description(parts)
+    nx, ny = launch.block
+    gx, gy = launch.grid
+    threads = gx * gy * nx * ny
+    extent = max(p["count"] for p in parts["phases"])
+    maps = sum(len(p["ops"]) for p in parts["phases"])
+    # Masked maps are expanded lane by lane. The interactive service has a
+    # separate ceiling for this work, including shorter ranges guarded at t.
+    explicit = isinstance(launch, MaskedLaunch) or len(parts["phases"]) > 1
+    if (maps > 32 or extent > 8192 or threads > 2**24 or max(matrix.rows, matrix.width) > 2**24
+            or threads * maps * extent > 2**31
+            or explicit and (threads * maps * extent > 2**22 or nx * ny * maps * extent > 2**16)):
+        raise ValueError("表达式展开量超过网页限制。请缩小启动或迭代范围，或使用命令行静态分析。")
+    return values
 
 
 def render_page():
@@ -102,21 +147,39 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.local():
             return self.send_json({"error":"仅允许本地同源访问。"},403)
-        if self.path not in ("/api/analyze","/api/run","/api/profile"):
-            return self.send_json({"error":"未知接口。"},404)
-        if self.headers.get_content_type() != "application/json":
-            return self.send_json({"error":"需要 JSON 参数。"},415)
         try:
             length = int(self.headers.get("Content-Length","0"))
             if not 0 < length <= 8192:
                 raise ValueError("请求大小超出范围。")
-            values = json.loads(self.rfile.read(length))
+            # Drain the bounded local body before replying to a retired route.
+            # Closing a socket with unread POST data can reset it on Windows.
+            body = self.rfile.read(length)
+            if self.path not in ("/api/analyze","/api/accesses","/api/run","/api/profile","/api/audit"):
+                return self.send_json({"error":"未知接口。"},404)
+            if self.headers.get_content_type() != "application/json":
+                return self.send_json({"error":"需要 JSON 参数。"},415)
+            values = loads(body)
+            if self.path == "/api/accesses":
+                return self.send_json(export_accesses(values))
             if self.path in ("/api/run","/api/profile"):
                 job = self.server.jobs.start(values, profile_only=self.path == "/api/profile")
                 return self.send_json(job,202)
             with self.server.analysis_lock:
+                if self.path == "/api/audit":
+                    from .expression import audit
+                    if (not isinstance(values,dict) or set(values)-{"config","pad"}
+                            or not isinstance(values.get("config"),dict)):
+                        raise ValueError("请提供当前配置及可选的一个对照补量。")
+                    config=values["config"]
+                    cfg = _interactive_maps(config) if is_expression(config) else export_accesses(config)
+                    requested=[values["pad"]] if "pad" in values else []
+                    return self.send_json(audit(cfg,requested))
+                if is_expression(values):
+                    values = _interactive_maps(values)
                 report = analyze(values)
             self.send_json(report)
+        except json.JSONDecodeError as exc:
+            self.send_json({"error":f"JSON 格式错误，请检查第 {exc.lineno} 行第 {exc.colno} 列。"},400)
         except (ValueError, TypeError, RecursionError) as exc:
             self.send_json({"error":str(exc)},400)
         except BusyError as exc:

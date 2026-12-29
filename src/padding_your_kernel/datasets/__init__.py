@@ -8,23 +8,20 @@ from .polybench import polybench
 from .rodinia import rodinia
 
 
+MISSING_DATASET = "当前目录下没有 dataset。请将 dataset 文件夹放在 Padding_your_kernel 目录下。"
+
+
 def dataset_dir():
-    """Respect explicit paths even when they are missing or incomplete."""
-    explicit = os.environ.get("PYK_DATASET_DIR")
-    if explicit:
-        return Path(explicit).expanduser().resolve()
-    default = Path.cwd() / "dataset"
+    """A checkout owns its dataset, even when launched from another directory."""
     checkout = Path(__file__).resolve().parents[3]
-    if not default.is_dir() and (checkout / "web" / "serve.py").is_file():
-        for base in (checkout, checkout.parent):
-            if (base / "dataset").is_dir():
-                return base / "dataset"
-    return default
+    if (checkout / "web" / "serve.py").is_file():
+        return checkout / "dataset"
+    # Installed workers run from site-packages. Keep the launching directory.
+    return Path(os.environ.get("_PYK_WORKER_ROOT") or Path.cwd()) / "dataset"
 
 
 def worker_env():
-    # The worker runs in src/ or site-packages. Resolve the user's directory first.
-    return dict(os.environ, PYK_DATASET_DIR=str(dataset_dir()))
+    return dict(os.environ, _PYK_WORKER_ROOT=str(dataset_dir().parent))
 
 
 def _verified(path, digest):
@@ -32,8 +29,7 @@ def _verified(path, digest):
         raw = path.read_bytes()
     except FileNotFoundError as exc:
         raise RuntimeError(
-            f"缺少数据集文件 {path}。请按 README 下载对应数据集，"
-            "并检查 PYK_DATASET_DIR。计算补量无需数据集。"
+            f"缺少数据集文件 {path}。请按 README 检查 dataset 下的目录结构和文件版本。"
         ) from exc
     # Some Rodinia files mix CRLF and CRCRLF. Git can also convert line endings.
     canonical = re.sub(rb"\r+\n", b"\n", raw)
@@ -45,6 +41,8 @@ def _verified(path, digest):
 def extract(case, root=None):
     """Build the selected template in memory. Only catalog paths are accepted."""
     directory = dataset_dir() if root is None else Path(root)
+    if not directory.is_dir():
+        raise RuntimeError(MISSING_DATASET)
     suite, source = case["source"].split("/", 1)
     hashes = {source: case["sha256"], **case.get("dependencies", {})}
 
@@ -70,6 +68,8 @@ def check_data(preset):
     else:
         raise SystemExit(f"未知算子 {preset}")
     root = dataset_dir()
+    if not root.is_dir():
+        raise SystemExit(MISSING_DATASET)
     print(f"Dataset: {root}")
     failures = []
     for name in names:

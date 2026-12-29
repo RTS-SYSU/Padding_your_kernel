@@ -2360,7 +2360,7 @@
     "has_reference": false,
     "kernel": "likelihood_kernel",
     "name": "particlefilter",
-    "note": "第一帧合成粒子居中，必须检查 ind 不触发越界回写，按源码计重复读",
+    "note": "第一帧合成粒子居中，须检查 ind 未触发越界回写。目标访问依照参考镜像中的写入和读取顺序",
     "ops": [
       [
         69,

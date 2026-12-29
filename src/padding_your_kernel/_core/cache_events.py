@@ -153,7 +153,7 @@ def _rect_runs(phases, x, y, origin, q, match):
         ordinal += count*stride
 
 
-def rectangular_blocks(launch, target, pitches, base, slots):
+def rectangular_blocks(launch, target, pitches, base, slots, *, correspond=False):
     """Generate one complete block at a time, without constructing a grid trace."""
     m = launch.matrices[target]
     order, serial = None, False
@@ -182,11 +182,11 @@ def rectangular_blocks(launch, target, pitches, base, slots):
         if clip not in templates:
             templates[clip] = _template(launch,m,(cx,cy),pitches)
         runs = _rect_runs(templates[clip],x,y,base//m.element_bytes,m.words_per_unit(32),
-                          order is not None)
+                          correspond or order is not None)
         yield cy*launch.grid[0]+cx, nx*ny, runs, (order,serial)
 
 
-def masked_blocks(matrix, blocks, pitches, base, paths):
+def masked_blocks(matrix, blocks, pitches, base, paths, *, correspond=False):
     """Explicit physical blocks, each an iterable of ordered logical steps.
 
     The ordinal of an active target operation is local to its warp. Fully
@@ -216,7 +216,7 @@ def masked_blocks(matrix, blocks, pitches, base, paths):
                 stream = kinds.setdefault(w,[])
                 pair = _sectors(((origin+r*pitches[0]+c)//q for r,c in coords),
                                 ((origin+r*pitches[1]+c)//q for r,c in coords),
-                                (b,w) in paths and op.kind=="ld")
+                                (correspond or (b,w) in paths) and op.kind=="ld")
                 out.append((w,len(stream),op.kind,pair))
                 stream.append(op.kind)
             runs.append((1,1,out))

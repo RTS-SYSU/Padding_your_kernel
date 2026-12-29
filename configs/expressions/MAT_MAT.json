@@ -1,0 +1,33 @@
+{
+  "matrix": {
+    "name": "M",
+    "rows": 1000,
+    "width": 1000,
+    "element_bytes": 8,
+    "base": 0
+  },
+  "block": [
+    16,
+    16
+  ],
+  "grid": [
+    63,
+    63
+  ],
+  "domain": [
+    0,
+    1000,
+    0,
+    1000
+  ],
+  "accesses": [
+    {
+      "kind": "st",
+      "row": "y",
+      "col": "x"
+    }
+  ],
+  "sector_bytes": 32,
+  "line_bytes": 128,
+  "max_pad": 64
+}
